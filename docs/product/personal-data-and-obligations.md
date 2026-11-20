@@ -60,12 +60,11 @@ with it.
 
 ## The sound sent to AssemblyAI
 
-With AssemblyAI as the transcription engine, the transcriber sends the sound
-of the recording, and nothing else, to AssemblyAI's European endpoint, and
-deletes it there as soon as it has the words back, as
-[ADR 0012](../adr/0012-the-sound-of-a-recording-may-go-to-assemblyai.md)
-records. What happens to it there is what AssemblyAI's pages stated on
-2026-11-20; a change in them is a reason to review that decision.
+What the transcriber sends to AssemblyAI is in
+[What leaves the PC](transcriber-promise.md#what-leaves-the-pc), and why in
+[ADR 0012](../adr/0012-the-sound-of-a-recording-may-go-to-assemblyai.md).
+What happens to it there is what AssemblyAI's pages stated on 2026-11-20; a
+change in them is a reason to review that decision.
 
 - **Where it goes.** The European endpoint, `api.eu.assemblyai.com`, processes
   and stores the sound and the transcript AssemblyAI makes of it in the
