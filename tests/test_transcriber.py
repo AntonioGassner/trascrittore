@@ -271,7 +271,7 @@ def test_build_payload_names_the_engine_and_gives_its_warnings_after_the_cpu_one
 
     payload = build_payload(
         source_name="a.wav",
-        recording="C:\Registrazioni\a.wav",
+        recording="C:\\Registrazioni\\a.wav",
         duration_sec=95.0,
         device="cpu",
         compute_type="int8",

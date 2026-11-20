@@ -294,7 +294,7 @@ def run_diarization(
     return result, diarize_df
 
 
-def _stretches(stretches: list[dict[str, float]]) -> str:
+def _format_stretches(stretches: list[dict[str, float]]) -> str:
     return ", ".join(
         f"{format_offset(stretch['start_sec'])}–{format_offset(stretch['end_sec'])}" for stretch in stretches
     )
@@ -305,12 +305,12 @@ def _whisperx_warnings(repetition_loops: list[dict[str, float]], unaligned: list
     if repetition_loops:
         warnings.append(
             "In alcuni tratti la trascrizione si è inceppata ripetendo le stesse sillabe, "
-            f"e lì può mancare del parlato: {_stretches(repetition_loops)}."
+            f"e lì può mancare del parlato: {_format_stretches(repetition_loops)}."
         )
     if unaligned:
         warnings.append(
             "In alcuni tratti il parlato non si è potuto allineare parola per parola, "
-            f"e orari e chi parla sono approssimativi: {_stretches(unaligned)}."
+            f"e orari e chi parla sono approssimativi: {_format_stretches(unaligned)}."
         )
     return warnings
 
@@ -329,15 +329,15 @@ def transcribe_with_whisperx(
     looped even when decoding them again, and the stretches whisperX could not align word by word.
     """
     audio = load_audio(recording_path)
-    asr_result = step("Trascrizione del parlato", transcribe, audio)
-    aligned_result = step("Allineamento delle parole", align, audio, asr_result)
+    transcription = step("Trascrizione del parlato", transcribe, audio)
+    aligned_result = step("Allineamento delle parole", align, audio, transcription)
     diarized_result, diarize_df = step(
         "Separazione delle voci", run_diarization, audio, aligned_result, num_speakers=num_speakers
     )
     return EngineResult(
         words=whisperx_words(diarized_result),
         stretches=[SpeakerStretch(str(row.speaker), float(row.start), float(row.end)) for row in diarize_df.itertuples()],
-        warnings=_whisperx_warnings(asr_result["repetition_loops"], unaligned_stretches(diarized_result)),
+        warnings=_whisperx_warnings(transcription["repetition_loops"], unaligned_stretches(diarized_result)),
     )
 
 

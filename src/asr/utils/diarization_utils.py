@@ -43,7 +43,7 @@ def diarization_to_dataframe(diarization_output: Any) -> pd.DataFrame:
     Normalize WhisperX/pyannote diarization outputs into a DataFrame with columns:
       start, end, speaker
     """
-    # Audio without speech yields no segments, saved as an empty list.
+    # Audio without speech yields no stretches, an empty list.
     if diarization_output is None or (isinstance(diarization_output, (list, tuple)) and not diarization_output):
         return pd.DataFrame(columns=["start", "end", "speaker"])
 

@@ -309,8 +309,8 @@ def build_transcript_turns(
     """
     Build cleaned speaker turns with time, start/end seconds and timed segments from an engine's words.
 
-    `mapping` gives the label recognition gave each of the engine's speakers. `time` is wall-clock HH:MM when the filename encodes the recording start, and
-    HH:MM:SS from the start of the recording otherwise.
+    `mapping` gives the label recognition gave each of the engine's speakers. `time` is wall-clock HH:MM
+    when the filename encodes the recording start, and HH:MM:SS from the start of the recording otherwise.
     """
     recording_start = _parse_recording_start(input_path)
     turns = [

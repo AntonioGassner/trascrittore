@@ -55,7 +55,7 @@ def fake_models(monkeypatch):
         "transcribe",
         lambda audio: {"segments": [], "language": "it", "repetition_loops": found["repetition_loops"]},
     )
-    monkeypatch.setattr(diarization, "align", lambda audio, asr_result: {"segments": []})
+    monkeypatch.setattr(diarization, "align", lambda audio, transcription: {"segments": []})
 
     def run_diarization(audio, aligned_result, num_speakers=None):
         found["num_speakers"] = num_speakers

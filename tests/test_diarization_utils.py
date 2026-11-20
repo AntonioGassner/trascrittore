@@ -18,7 +18,7 @@ def _unit(values):
     return arr / (np.linalg.norm(arr) + 1e-9)
 
 
-def test_diarization_to_dataframe_accepts_saved_segments_of_silent_audio():
+def test_diarization_to_dataframe_accepts_the_empty_stretches_of_silent_audio():
     df = du.diarization_to_dataframe([])
 
     assert df.empty

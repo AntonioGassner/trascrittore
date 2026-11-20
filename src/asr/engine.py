@@ -11,9 +11,8 @@ from dataclasses import dataclass
 from typing import NamedTuple
 
 
-WHISPERX = "whisperx"
 # The values of the engine setting.
-ENGINES = (WHISPERX,)
+ENGINES = ("whisperx",)
 
 
 class SpokenWord(NamedTuple):
