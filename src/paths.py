@@ -10,12 +10,6 @@ from typing import Any
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_VOICE_LIBRARY_DIR = "data/voci"
-DEFAULT_RAW_ASR_DIR = "data/work/raw/asr"
-DEFAULT_ALIGNED_TRANSCRIPTS_DIR = "data/work/raw/aligned"
-DEFAULT_DIARIZATION_SEGMENTS_DIR = "data/work/raw/diarization_segments"
-DEFAULT_DIARIZED_WORDS_DIR = "data/work/raw/diarized_words"
-DEFAULT_RECOGNIZED_WORDS_DIR = "data/work/raw/recognized_words"
-DEFAULT_DIARIZED_TRANSCRIPTS_DIR = "data/work/transcripts"
 DEFAULT_SPEAKER_RECOGNITION_DIAGNOSTICS_DIR = "data/work/raw/speaker_recognition"
 DEFAULT_SPEAKER_RECOGNITION_WINDOWS_DIR = "data/work/raw/speaker_recognition_windows"
 DEFAULT_CACHE_DIR = "cache"
@@ -57,14 +51,7 @@ def slug(value: str) -> str:
 
 @dataclass(frozen=True)
 class ProjectPaths:
-    input_path: str
     voice_library_dir: str = DEFAULT_VOICE_LIBRARY_DIR
-    raw_asr_dir: str = DEFAULT_RAW_ASR_DIR
-    aligned_transcripts_dir: str = DEFAULT_ALIGNED_TRANSCRIPTS_DIR
-    diarization_segments_dir: str = DEFAULT_DIARIZATION_SEGMENTS_DIR
-    diarized_words_dir: str = DEFAULT_DIARIZED_WORDS_DIR
-    recognized_words_dir: str = DEFAULT_RECOGNIZED_WORDS_DIR
-    diarized_transcripts_dir: str = DEFAULT_DIARIZED_TRANSCRIPTS_DIR
     speaker_recognition_diagnostics_dir: str = DEFAULT_SPEAKER_RECOGNITION_DIAGNOSTICS_DIR
     speaker_recognition_windows_dir: str = DEFAULT_SPEAKER_RECOGNITION_WINDOWS_DIR
     cache_dir: str = DEFAULT_CACHE_DIR
@@ -76,24 +63,6 @@ class ProjectPaths:
     @property
     def voiceprint_cache_path(self) -> str:
         return join_path(self.voiceprints_cache_dir, "voiceprint_cache.json")
-
-    def raw_asr_path(self, recording_path: str) -> str:
-        return join_path(self.raw_asr_dir, f"{file_stem(recording_path)}.json")
-
-    def aligned_transcript_path(self, recording_path: str) -> str:
-        return join_path(self.aligned_transcripts_dir, f"{file_stem(recording_path)}.json")
-
-    def diarization_segments_path(self, recording_path: str) -> str:
-        return join_path(self.diarization_segments_dir, f"{file_stem(recording_path)}.json")
-
-    def diarized_words_path(self, recording_path: str) -> str:
-        return join_path(self.diarized_words_dir, f"{file_stem(recording_path)}.json")
-
-    def recognized_words_path(self, recording_path: str) -> str:
-        return join_path(self.recognized_words_dir, f"{file_stem(recording_path)}.json")
-
-    def diarized_transcript_path(self, recording_path: str) -> str:
-        return join_path(self.diarized_transcripts_dir, f"{file_stem(recording_path)}.json")
 
     def speaker_recognition_diagnostics_path(self, recording_path: str) -> str:
         return join_path(self.speaker_recognition_diagnostics_dir, f"{file_stem(recording_path)}.json")
@@ -113,12 +82,6 @@ class ProjectPaths:
     def runtime_dirs(self) -> tuple[str, ...]:
         return (
             self.voice_library_dir,
-            self.raw_asr_dir,
-            self.aligned_transcripts_dir,
-            self.diarization_segments_dir,
-            self.diarized_words_dir,
-            self.recognized_words_dir,
-            self.diarized_transcripts_dir,
             self.speaker_recognition_diagnostics_dir,
             self.speaker_recognition_windows_dir,
         )
@@ -131,20 +94,7 @@ class ProjectPaths:
 
 def project_paths_from_settings(settings: Any) -> ProjectPaths:
     return ProjectPaths(
-        input_path=clean_path(getattr(settings, "input_path", "")),
         voice_library_dir=clean_path(getattr(settings, "voice_library_dir", DEFAULT_VOICE_LIBRARY_DIR)),
-        raw_asr_dir=clean_path(getattr(settings, "raw_asr_dir", DEFAULT_RAW_ASR_DIR)),
-        aligned_transcripts_dir=clean_path(
-            getattr(settings, "aligned_transcripts_dir", DEFAULT_ALIGNED_TRANSCRIPTS_DIR)
-        ),
-        diarization_segments_dir=clean_path(
-            getattr(settings, "diarization_segments_dir", DEFAULT_DIARIZATION_SEGMENTS_DIR)
-        ),
-        diarized_words_dir=clean_path(getattr(settings, "diarized_words_dir", DEFAULT_DIARIZED_WORDS_DIR)),
-        recognized_words_dir=clean_path(getattr(settings, "recognized_words_dir", DEFAULT_RECOGNIZED_WORDS_DIR)),
-        diarized_transcripts_dir=clean_path(
-            getattr(settings, "diarized_transcripts_dir", DEFAULT_DIARIZED_TRANSCRIPTS_DIR)
-        ),
         speaker_recognition_diagnostics_dir=clean_path(
             getattr(
                 settings,

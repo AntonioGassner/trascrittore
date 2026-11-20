@@ -1,0 +1,46 @@
+"""
+What a transcription engine gives the rest of the transcriber: the words, with their times and speakers,
+each speaker's stretches of speech, and the warnings about the words that only the engine can give.
+
+Recognition, naming and the transcript work from this alone, whichever engine wrote the words.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import NamedTuple
+
+
+WHISPERX = "whisperx"
+# The values of the engine setting.
+ENGINES = (WHISPERX,)
+
+
+class SpokenWord(NamedTuple):
+    """
+    A word, in seconds from the start of the recording, with the engine's label of who said it.
+
+    Speech the engine could not split into timed words is one SpokenWord holding all its words.
+    Words nobody could be given have the speaker "UNATTRIBUTED".
+    """
+
+    text: str
+    start: float
+    end: float
+    speaker: str
+
+
+class SpeakerStretch(NamedTuple):
+    """A stretch of one speaker's speech, in seconds from the start of the recording."""
+
+    speaker: str
+    start: float
+    end: float
+
+
+@dataclass(frozen=True)
+class EngineResult:
+    words: list[SpokenWord]
+    stretches: list[SpeakerStretch]
+    # Sentences for the person, in Italian, such as the stretches where the words may be missing.
+    warnings: list[str]

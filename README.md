@@ -96,7 +96,9 @@ see [Development](#development).
 ## How it works
 
 `python -m src.transcriber transcribe <recording> [--speakers N] [--out-dir DIR]` runs
-four steps on a 16 kHz copy of the recording:
+four steps on a 16 kHz copy of the recording. The transcription engine, the
+`engine` setting under `[transcription]`, runs the first three; WhisperX is
+the only one so far:
 
 1. transcription: WhisperX with faster-whisper large-v3, pyannote VAD, Italian;
 2. word alignment: wav2vec2 for Italian;
@@ -104,7 +106,10 @@ four steps on a 16 kHz copy of the recording:
 4. speaker recognition: pyannote/embedding voiceprints of fixed windows, overlapped
    speech excluded, matched against the voice library with a threshold and a margin.
 
-Unrecognized voices become "Persona 1..N". The transcript goes into a folder
+The engine gives the words with their times and speakers, each speaker's
+stretches of speech, and its warnings (`src/asr/engine.py`); recognition and
+the transcript work from that alone. The JSON and the result summary name the
+engine in `engine`. Unrecognized voices become "Persona 1..N". The transcript goes into a folder
 next to the recording named after its slug: no accents, lowercase, each run of
 other characters one hyphen. Once both files are written, the recording moves
 into it as `<slug>.<ext>`, and the JSON is rewritten with its new place; a

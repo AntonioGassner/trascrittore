@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from src.asr.utils.output_format import build_transcript_turns, format_offset, unaligned_stretches
+from src.asr.utils.output_format import build_transcript_turns, format_offset, unaligned_stretches, whisperx_words
 
 
 def _word(word: str, start: float, end: float, speaker: str) -> dict[str, object]:
@@ -35,7 +35,7 @@ def test_build_transcript_turns_keeps_start_and_end_seconds():
         ]
     }
 
-    assert build_transcript_turns(result, "260614_0841.mp3") == [
+    assert build_transcript_turns(whisperx_words(result), "260614_0841.mp3") == [
         _whole_turn("Alice", "08:41", 0.0, 1.4, "ciao come stai"),
         _whole_turn("Bob", "08:41", 1.5, 3.5, "bene grazie davvero tanto"),
         _whole_turn("Alice", "08:42", 70.0, 71.2, "ottimo allora"),
@@ -58,7 +58,7 @@ def test_build_transcript_turns_extends_end_when_smoothing_short_flips():
         ]
     }
 
-    assert build_transcript_turns(result, "260614_0841.mp3", {"Alice": "AliceRenamed"}) == [
+    assert build_transcript_turns(whisperx_words(result), "260614_0841.mp3", {"Alice": "AliceRenamed"}) == [
         _whole_turn("AliceRenamed", "08:41", 0.0, 2.4, "oggi andiamo sì al mare")
     ]
 
@@ -72,7 +72,7 @@ def _turns(*words: tuple[str, str]) -> list[dict[str, object]]:
             {"start": 0.0, "words": [_word(word, i, i + 0.8, speaker) for i, (word, speaker) in enumerate(words)]}
         ]
     }
-    return build_transcript_turns(result, "call.m4a")
+    return build_transcript_turns(whisperx_words(result), "call.m4a")
 
 
 def test_the_end_of_a_sentence_moves_back_to_the_speaker_who_began_it():
@@ -167,7 +167,7 @@ def test_build_transcript_turns_drops_asr_boilerplate():
         ]
     }
 
-    assert [turn["speaker"] for turn in build_transcript_turns(result, "260614_0841.mp3")] == ["Bob"]
+    assert [turn["speaker"] for turn in build_transcript_turns(whisperx_words(result), "260614_0841.mp3")] == ["Bob"]
 
 
 def test_build_transcript_turns_uses_offsets_for_free_form_filenames():
@@ -188,7 +188,7 @@ def test_build_transcript_turns_uses_offsets_for_free_form_filenames():
         ]
     }
 
-    turns = build_transcript_turns(result, "Registrazione budget è.m4a")
+    turns = build_transcript_turns(whisperx_words(result), "Registrazione budget è.m4a")
 
     assert [(turn["speaker"], turn["time"], turn["start_sec"]) for turn in turns] == [
         ("Alice", "00:00:05", 5.2),
@@ -218,7 +218,7 @@ def test_one_speaker_turn_is_split_into_sentences_and_at_long_pauses():
         ]
     }
 
-    [turn] = build_transcript_turns(result, "monologo.mp4")
+    [turn] = build_transcript_turns(whisperx_words(result), "monologo.mp4")
 
     assert (turn["start_sec"], turn["end_sec"]) == (0.0, 7.0)
     assert turn["text"] == "Allora. Oggi parliamo di, budget. Poi vediamo."
@@ -245,7 +245,7 @@ def test_a_word_without_times_follows_the_previous_word():
         ]
     }
 
-    [turn] = build_transcript_turns(result, "monologo.mp4")
+    [turn] = build_transcript_turns(whisperx_words(result), "monologo.mp4")
 
     assert _segments(turn) == [(10.0, 11.4, "Nel 2026 partiamo.")]
 
@@ -258,7 +258,7 @@ def test_a_word_without_times_opening_a_whisper_segment_starts_with_it():
         ]
     }
 
-    [turn] = build_transcript_turns(result, "monologo.mp4")
+    [turn] = build_transcript_turns(whisperx_words(result), "monologo.mp4")
 
     assert _segments(turn) == [(0.0, 0.5, "Ciao."), (3.0, 3.9, "2026 arrivo.")]
 
@@ -280,7 +280,7 @@ def test_segments_lose_what_cleaning_removes_from_their_turn():
         ]
     }
 
-    [turn] = build_transcript_turns(result, "monologo.mp4")
+    [turn] = build_transcript_turns(whisperx_words(result), "monologo.mp4")
 
     assert _segments(turn) == [(0.0, 0.6, "Buongiorno."), (1.0, 1.3, "Ehm.")]
 
@@ -308,7 +308,7 @@ def test_speech_whisperx_cannot_align_keeps_its_text_its_times_and_its_speaker()
         ]
     }
 
-    turns = build_transcript_turns(result, "call.m4a")
+    turns = build_transcript_turns(whisperx_words(result), "call.m4a")
 
     assert [(turn["speaker"], turn["start_sec"], turn["end_sec"], turn["text"]) for turn in turns] == [
         ("Alice", 0.0, 0.8, "Buongiorno."),
@@ -322,7 +322,7 @@ def test_speech_whisperx_cannot_align_keeps_its_text_its_times_and_its_speaker()
 def test_speech_whisperx_cannot_align_without_a_speaker_is_unattributed():
     result = {"segments": [_aligned("Alice", "Ciao.", 0.0, 0.8), _unaligned(2.0, 3.0, "2026.")]}
 
-    turns = build_transcript_turns(result, "call.m4a")
+    turns = build_transcript_turns(whisperx_words(result), "call.m4a")
 
     assert [(turn["speaker"], turn["text"]) for turn in turns] == [("Alice", "Ciao."), ("UNATTRIBUTED", "2026.")]
 
@@ -336,7 +336,7 @@ def test_speech_whisperx_cannot_align_joins_the_sentence_of_its_speaker():
         ]
     }
 
-    [turn] = build_transcript_turns(result, "call.m4a")
+    [turn] = build_transcript_turns(whisperx_words(result), "call.m4a")
 
     assert _segments(turn) == [(0.0, 2.5, "Siamo in 3, forse.")]
 
@@ -351,7 +351,7 @@ def test_unaligned_speech_counts_its_words_for_the_turn_rules():
         ]
     }
 
-    turns = build_transcript_turns(result, "call.m4a")
+    turns = build_transcript_turns(whisperx_words(result), "call.m4a")
 
     assert [turn["speaker"] for turn in turns] == ["Alice", "Bob", "Alice"]
 
@@ -373,7 +373,7 @@ def test_unaligned_speech_that_ends_a_sentence_moves_back_only_with_at_most_thre
         ]
     }
 
-    turns = build_transcript_turns(result, "call.m4a")
+    turns = build_transcript_turns(whisperx_words(result), "call.m4a")
 
     assert [(turn["speaker"], turn["text"]) for turn in turns] == [
         ("Alice", "allora prendiamo il treno delle"),
@@ -390,7 +390,7 @@ def test_unaligned_speech_that_starts_a_sentence_moves_forward_only_with_at_most
         ]
     }
 
-    turns = build_transcript_turns(result, "call.m4a")
+    turns = build_transcript_turns(whisperx_words(result), "call.m4a")
 
     assert [(turn["speaker"], turn["text"]) for turn in turns] == [
         ("Alice", "Bene. Poi andiamo a casa"),
@@ -407,14 +407,14 @@ def test_unaligned_speech_goes_through_cleaning():
         ]
     }
 
-    assert build_transcript_turns(result, "call.m4a") == [_whole_turn("Alice", "00:00:00", 0.0, 0.8, "Ciao.")]
+    assert build_transcript_turns(whisperx_words(result), "call.m4a") == [_whole_turn("Alice", "00:00:00", 0.0, 0.8, "Ciao.")]
     assert unaligned_stretches(result) == []
 
 
 def test_a_whisper_segment_without_words_or_text_adds_nothing():
     result = {"segments": [_aligned("Alice", "Ciao.", 0.0, 0.8), _unaligned(2.0, 3.0, "  ", speaker="Bob")]}
 
-    assert build_transcript_turns(result, "call.m4a") == [_whole_turn("Alice", "00:00:00", 0.0, 0.8, "Ciao.")]
+    assert build_transcript_turns(whisperx_words(result), "call.m4a") == [_whole_turn("Alice", "00:00:00", 0.0, 0.8, "Ciao.")]
     assert unaligned_stretches(result) == []
 
 

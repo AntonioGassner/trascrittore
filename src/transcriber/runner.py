@@ -8,17 +8,19 @@ calls after asking the person, and an agent calls with names the person confirme
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import tempfile
 import time
+from functools import partial
 from pathlib import Path, PureWindowsPath
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 import soundfile as sf
 
-from src.asr.utils.config import WhisperSettings, get_speaker_settings, get_whisper_settings
-from src.asr.utils.output_format import format_offset
+from src.asr.utils.config import WhisperSettings, get_engine, get_speaker_settings, get_whisper_settings
+from src.asr.utils.output_format import build_transcript_turns, format_offset
 from src.transcriber.summary import (
     FILE_NOT_FOUND,
     GPU_OUT_OF_MEMORY,
@@ -111,8 +113,9 @@ def _device_lines(settings: WhisperSettings) -> list[str]:
     return [f"Dispositivo: CPU ({settings.compute_type})"]
 
 
-def _step(index: int, title: str, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
-    _say(f"[{index}/4] {title}...")
+def _step(counter: Iterator[int], title: str, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+    # WhisperX's three steps, then recognition.
+    _say(f"[{next(counter)}/4] {title}...")
     started = time.perf_counter()
     result = fn(*args, **kwargs)
     _say(f"      fatto in {format_duration(time.perf_counter() - started)}")
@@ -178,6 +181,7 @@ def _summary(
         "transcript_json": host_path(json_path),
         "duration_sec": payload["duration_sec"],
         "elapsed_sec": payload["elapsed_sec"],
+        "engine": payload["engine"],
         "device": payload["device"],
         "compute_type": payload["compute_type"],
         "warnings": payload["warnings"],
@@ -191,6 +195,7 @@ def _summary(
 def _transcribe(source: Path, *, speakers: int | None, out_dir: str | None) -> dict[str, Any]:
     started = time.perf_counter()
     settings = get_whisper_settings()
+    engine = get_engine()
 
     _say(_RULE)
     _say("Trascrizione")
@@ -204,7 +209,7 @@ def _transcribe(source: Path, *, speakers: int | None, out_dir: str | None) -> d
     from src.asr import diarization
 
     with tempfile.TemporaryDirectory(prefix="trascrittore-") as work_dir:
-        # Decode once to 16 kHz mono WAV: every step rereads the audio, and WAV is cheap to reread.
+        # Decode once to 16 kHz mono WAV: the engine and recognition each reread it, and WAV is cheap to reread.
         work_copy = os.path.join(work_dir, f"{safe_filename_part(source.stem)}.wav")
         try:
             audio = diarization.load_audio(str(source))
@@ -218,19 +223,10 @@ def _transcribe(source: Path, *, speakers: int | None, out_dir: str | None) -> d
         del audio
         _say(f"Durata: {format_offset(duration_sec)}")
 
-        asr_path = _step(1, "Trascrizione del parlato", diarization.transcribe_recording, work_copy)
-        _step(2, "Allineamento delle parole", diarization.align_transcript, work_copy)
-        _step(3, "Separazione delle voci", diarization.diarize_transcript, work_copy, num_speakers=speakers)
-        _, transcript_path, diagnostics_path = _step(
-            4, "Riconoscimento delle voci", diarization.recognize_speakers, work_copy
-        )
-        with open(transcript_path, encoding="utf-8") as f:
-            transcript = json.load(f)
-        turns = transcript["turns"]
-        with open(asr_path, encoding="utf-8") as f:
-            repetition_loops = json.load(f)["repetition_loops"]
-        with open(diagnostics_path, encoding="utf-8") as f:
-            diagnostics = json.load(f)
+        step = partial(_step, itertools.count(1))
+        result = diarization.transcribe_with_whisperx(work_copy, num_speakers=speakers, step=step)
+        mapping, diagnostics = step("Riconoscimento delle voci", diarization.recognize_speakers, work_copy, result.stretches)
+        turns = build_transcript_turns(result.words, work_copy, mapping)
 
     elapsed_sec = time.perf_counter() - started
     labels = display_labels(turns, get_speaker_settings().anonymous_prefix)
@@ -244,8 +240,8 @@ def _transcribe(source: Path, *, speakers: int | None, out_dir: str | None) -> d
         device=settings.device,
         compute_type=settings.compute_type,
         fallback_reason=settings.fallback_reason,
-        unaligned=transcript["unaligned"],
-        repetition_loops=repetition_loops,
+        engine=engine,
+        engine_warnings=result.warnings,
         elapsed_sec=elapsed_sec,
         turns=turns,
         labels=labels,

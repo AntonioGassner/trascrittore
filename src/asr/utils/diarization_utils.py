@@ -480,19 +480,3 @@ def match_speakers_to_names_with_diagnostics(
         speaker_diag["rejection_reason"] = "accepted"
 
     return SpeakerMatchDiagnosticsResult(mapping, diagnostics)
-
-
-def relabel_whisperx_segments(result: Dict[str, Any], mapping: Dict[str, str]) -> Dict[str, Any]:
-    """
-    Rewrite WhisperX speaker ids with final human-readable speaker labels.
-    """
-    for seg in result.get("segments", []):
-        spk = seg.get("speaker")
-        if spk in mapping:
-            seg["speaker"] = mapping[spk]
-        for word in seg.get("words", []):
-            word_spk = word.get("speaker")
-            if word_spk in mapping:
-                word["speaker"] = mapping[word_spk]
-    return result
-

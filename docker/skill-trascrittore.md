@@ -43,7 +43,8 @@ trascrittore transcribe "<recording>" [--speakers N] [--out-dir "<folder>"]
   again.
 
 On success the summary gives `folder`, `recording` (where the recording is now), `recording_moved`,
-`transcript_txt`, `transcript_json`, `duration_sec`, `elapsed_sec`, `device`, `warnings`, and
+`transcript_txt`, `transcript_json`, `duration_sec`, `elapsed_sec`, `engine` (the transcription engine
+that wrote the words), `device`, `warnings`, and
 `speakers`: for each one its `label`, whether it was `recognized`, and its `speech_sec`. When
 `recording_moved` is false without `--out-dir`, the `message` says why the recording stayed where
 it was: relay it. If the number of speakers looks wrong, for example a speaker with only a few

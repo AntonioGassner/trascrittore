@@ -2,7 +2,7 @@ import json
 import logging
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import numpy as np
 import torch
@@ -10,6 +10,7 @@ import whisperx
 from faster_whisper.transcribe import get_compression_ratio
 from whisperx.audio import SAMPLE_RATE
 
+from src.asr.engine import EngineResult, SpeakerStretch
 from src.asr.transcript_cleaning import clean_transcript_turns, is_obvious_transcript_noise
 from src.asr.utils.config import (
     ensure_data_directories,
@@ -24,8 +25,8 @@ from src.asr.utils.diarization_utils import (
     diarization_to_dataframe,
     speaker_voiceprints_from_diarization_with_diagnostics,
     match_speakers_to_names_with_diagnostics,
-    relabel_whisperx_segments,
 )
+from src.asr.utils.output_format import format_offset, unaligned_stretches, whisperx_words
 from src.paths import file_stem, project_paths_from_settings, safe_filename_part
 from src.utils.logging_setup import get_logger, log_event
 
@@ -51,26 +52,7 @@ max_speakers = _diarization_settings.max_speakers
 
 sample_rate_default = _voiceprint_settings.sample_rate
 
-DIARIZED_TRANSCRIPTS_DIR = _paths_settings.diarized_transcripts_dir
 matching_threshold_default = _matching_settings.threshold
-
-
-def _get_configured_input_path(input_path: str | None = None) -> str:
-    if input_path is not None:
-        cleaned = input_path.strip()
-        if not cleaned:
-            raise RuntimeError("input_path must not be empty.")
-        return cleaned
-
-    configured_input_path = _paths_settings.input_path.strip()
-    if not configured_input_path:
-        raise RuntimeError("paths.input_path must be set in the config.")
-    return configured_input_path
-
-
-def _validate_recording(input_path: str) -> None:
-    if not os.path.isfile(input_path):
-        raise RuntimeError(f"Input audio file not found: {input_path}")
 
 
 def _json_default(value: Any) -> Any:
@@ -90,26 +72,6 @@ def save_json_artifact(payload: Any, out_path: str) -> str:
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False, indent=2, default=_json_default)
     return out_path
-
-
-def load_json_artifact(path: str, *, description: str) -> Any:
-    if not os.path.isfile(path):
-        raise RuntimeError(f"Missing {description}: {path}")
-    with open(path, "r", encoding="utf-8") as f:
-        return json.load(f)
-
-
-def _raw_diarization_records(diarize_df: Any) -> list[dict[str, Any]]:
-    df = diarization_to_dataframe(diarize_df)
-    return [
-        {
-            "speaker": str(row["speaker"]),
-            "start": float(row["start"]),
-            "end": float(row["end"]),
-            "duration_sec": float(row["end"] - row["start"]),
-        }
-        for _, row in df.iterrows()
-    ]
 
 
 def _merge_recognition_diagnostics(
@@ -179,88 +141,6 @@ def filter_obvious_noise(turns: list[dict[str, str]]) -> list[dict[str, str]]:
     for specific downstream tasks (e.g. health extraction) happens later.
     """
     return clean_transcript_turns(turns)
-
-def save_diarized_transcript(
-    mapping: dict[str, str],
-    result: dict[str, Any],
-    input_path: str,
-    out_dir: str = DIARIZED_TRANSCRIPTS_DIR,
-) -> str:
-    """
-    Persist the diarized transcript as a JSON file with one entry per speaker turn.
-    """
-    from src.asr.utils.output_format import _parse_recording_start, build_transcript_turns, unaligned_stretches
-
-    recording_start = _parse_recording_start(input_path)
-    transcript = {
-        "date": recording_start.strftime("%Y-%m-%d") if recording_start else None,
-        "turns": build_transcript_turns(result, input_path, mapping),
-        "unaligned": unaligned_stretches(result),
-    }
-
-    os.makedirs(out_dir, exist_ok=True)
-    stem = os.path.splitext(os.path.basename(input_path))[0]
-    out_path = os.path.join(out_dir, f"{stem}.json")
-    return save_json_artifact(transcript, out_path)
-
-
-def save_raw_asr_result(asr_result: dict[str, Any], input_path: str) -> str:
-    project_paths = project_paths_from_settings(_paths_settings)
-    return save_json_artifact(asr_result, project_paths.raw_asr_path(input_path))
-
-
-def load_raw_asr_result(input_path: str) -> dict[str, Any]:
-    project_paths = project_paths_from_settings(_paths_settings)
-    return load_json_artifact(project_paths.raw_asr_path(input_path), description="raw ASR artifact")
-
-
-def save_aligned_transcript(aligned_result: dict[str, Any], input_path: str) -> str:
-    project_paths = project_paths_from_settings(_paths_settings)
-    return save_json_artifact(aligned_result, project_paths.aligned_transcript_path(input_path))
-
-
-def load_aligned_transcript(input_path: str) -> dict[str, Any]:
-    project_paths = project_paths_from_settings(_paths_settings)
-    return load_json_artifact(project_paths.aligned_transcript_path(input_path), description="aligned transcript artifact")
-
-
-def save_diarization_segments(diarize_df: Any, input_path: str) -> str:
-    project_paths = project_paths_from_settings(_paths_settings)
-    return save_json_artifact(_raw_diarization_records(diarize_df), project_paths.diarization_segments_path(input_path))
-
-
-def load_diarization_segments(input_path: str) -> list[dict[str, Any]]:
-    project_paths = project_paths_from_settings(_paths_settings)
-    segments = load_json_artifact(
-        project_paths.diarization_segments_path(input_path),
-        description="raw diarization segments artifact",
-    )
-    if not isinstance(segments, list):
-        raise RuntimeError(
-            f"Invalid raw diarization segments artifact: {project_paths.diarization_segments_path(input_path)}"
-        )
-    return segments
-
-
-def save_diarized_words(diarized_result: dict[str, Any], input_path: str) -> str:
-    project_paths = project_paths_from_settings(_paths_settings)
-    return save_json_artifact(diarized_result, project_paths.diarized_words_path(input_path))
-
-
-def load_diarized_words(input_path: str) -> dict[str, Any]:
-    project_paths = project_paths_from_settings(_paths_settings)
-    return load_json_artifact(project_paths.diarized_words_path(input_path), description="diarized words artifact")
-
-
-def save_recognized_words(recognized_result: dict[str, Any], input_path: str) -> str:
-    project_paths = project_paths_from_settings(_paths_settings)
-    return save_json_artifact(recognized_result, project_paths.recognized_words_path(input_path))
-
-
-def load_recognized_words(input_path: str) -> dict[str, Any]:
-    project_paths = project_paths_from_settings(_paths_settings)
-    return load_json_artifact(project_paths.recognized_words_path(input_path), description="recognized words artifact")
-
 
 def load_audio(recording_path: str) -> np.ndarray:
     """Load an audio file into a NumPy array via WhisperX."""
@@ -414,85 +294,74 @@ def run_diarization(
     return result, diarize_df
 
 
-def transcribe_recording(input_path: str | None = None) -> str:
-    input_path = _get_configured_input_path(input_path)
-    ensure_data_directories(_paths_settings)
-    _validate_recording(input_path)
-    audio = load_audio(input_path)
-    asr_result = transcribe(audio)
-    return save_raw_asr_result(asr_result, input_path)
+def _stretches(stretches: list[dict[str, float]]) -> str:
+    return ", ".join(
+        f"{format_offset(stretch['start_sec'])}–{format_offset(stretch['end_sec'])}" for stretch in stretches
+    )
 
 
-def align_transcript(input_path: str | None = None) -> str:
-    input_path = _get_configured_input_path(input_path)
-    ensure_data_directories(_paths_settings)
-    _validate_recording(input_path)
-    audio = load_audio(input_path)
-    asr_result = load_raw_asr_result(input_path)
-    aligned_result = align(audio, asr_result)
-    return save_aligned_transcript(aligned_result, input_path)
+def _whisperx_warnings(repetition_loops: list[dict[str, float]], unaligned: list[dict[str, float]]) -> list[str]:
+    warnings = []
+    if repetition_loops:
+        warnings.append(
+            "In alcuni tratti la trascrizione si è inceppata ripetendo le stesse sillabe, "
+            f"e lì può mancare del parlato: {_stretches(repetition_loops)}."
+        )
+    if unaligned:
+        warnings.append(
+            "In alcuni tratti il parlato non si è potuto allineare parola per parola, "
+            f"e orari e chi parla sono approssimativi: {_stretches(unaligned)}."
+        )
+    return warnings
 
 
-def diarize_transcript(input_path: str | None = None, num_speakers: int | None = None) -> tuple[str, str]:
-    input_path = _get_configured_input_path(input_path)
-    ensure_data_directories(_paths_settings)
-    _validate_recording(input_path)
-    audio = load_audio(input_path)
-    aligned_result = load_aligned_transcript(input_path)
-    diarized_result, diarize_df = run_diarization(audio, aligned_result, num_speakers=num_speakers)
-    segments_path = save_diarization_segments(diarize_df, input_path)
-    diarized_words_path = save_diarized_words(diarized_result, input_path)
-    return segments_path, diarized_words_path
+def transcribe_with_whisperx(
+    recording_path: str,
+    *,
+    num_speakers: int | None,
+    step: Callable[..., Any],
+) -> EngineResult:
+    """
+    Write the words of a recording with WhisperX, on this PC: transcription, alignment and speaker separation.
+
+    `step(title, fn, *args, **kwargs)` runs each of them and returns what it returns, telling the person.
+    An exact `num_speakers` overrides the configured bounds. The warnings list the windows where Whisper
+    looped even when decoding them again, and the stretches whisperX could not align word by word.
+    """
+    audio = load_audio(recording_path)
+    asr_result = step("Trascrizione del parlato", transcribe, audio)
+    aligned_result = step("Allineamento delle parole", align, audio, asr_result)
+    diarized_result, diarize_df = step(
+        "Separazione delle voci", run_diarization, audio, aligned_result, num_speakers=num_speakers
+    )
+    return EngineResult(
+        words=whisperx_words(diarized_result),
+        stretches=[SpeakerStretch(str(row.speaker), float(row.start), float(row.end)) for row in diarize_df.itertuples()],
+        warnings=_whisperx_warnings(asr_result["repetition_loops"], unaligned_stretches(diarized_result)),
+    )
 
 
 def recognize_speakers(
-    input_path: str | None = None,
-    threshold: float | None = None,
-) -> tuple[str, str, str]:
-    input_path = _get_configured_input_path(input_path)
-    ensure_data_directories(_paths_settings)
-    _validate_recording(input_path)
-    threshold = matching_threshold_default if threshold is None else threshold
-    diarization_segments = load_diarization_segments(input_path)
-    diarize_df = diarization_to_dataframe(diarization_segments)
-    diarized_result = load_diarized_words(input_path)
-    mapping, recognized_result, diagnostics_path = _recognize_speakers_in_diarized_result(
-        input_path,
-        diarize_df,
-        diarized_result,
-        threshold=threshold,
-    )
-    recognized_words_path = save_recognized_words(recognized_result, input_path)
-    transcript_path = save_diarized_transcript({}, recognized_result, input_path)
-    log_event(
-        logger,
-        "speaker recognition artifacts saved",
-        level=logging.DEBUG,
-        speaker_count=len(mapping),
-        recognized_words_path=recognized_words_path,
-        transcript_path=transcript_path,
-        diagnostics_path=diagnostics_path,
-    )
-    return recognized_words_path, transcript_path, diagnostics_path
-
-
-def _recognize_speakers_in_diarized_result(
     recording_path: str,
-    diarize_df: Any,
-    result: dict,
-    threshold: float = matching_threshold_default,
-) -> tuple[dict[str, str], dict, str]:
-    """Match diarized speakers against the people in the voice library and relabel segments."""
+    stretches: list[SpeakerStretch],
+) -> tuple[dict[str, str], dict[str, Any]]:
+    """
+    Match each speaker's voice, in their stretches of the recording, against the people in the voice library.
+
+    Return the label each speaker gets, a person's name or an anonymous label, and the diagnostics of the
+    match, which are also saved.
+    """
     from src.asr.voice_library import load_library_voiceprints
 
+    ensure_data_directories(_paths_settings)
+    threshold = matching_threshold_default
+    diarize_df = diarization_to_dataframe(stretches)
     mapping: dict[str, str] = {}
     project_paths = project_paths_from_settings(_paths_settings)
-    diagnostics_path = project_paths.speaker_recognition_diagnostics_path(recording_path)
     _clear_speaker_recognition_window_clips(recording_path)
     library_voiceprints = load_library_voiceprints(device)
     if library_voiceprints is None:
-        raw_diarization = _raw_diarization_records(diarize_df)
-        diarized_speakers = list(dict.fromkeys(record["speaker"] for record in raw_diarization))
+        diarized_speakers = list(dict.fromkeys(diarize_df["speaker"]))
         # Nobody to recognize, but the windows are still recorded: naming a speaker later cuts clips from them.
         window_result = speaker_voiceprints_from_diarization_with_diagnostics(
             None,
@@ -513,14 +382,13 @@ def _recognize_speakers_in_diarized_result(
             voiceprint_rejection_reasons={speaker: "voice_library_empty" for speaker in diarized_speakers},
         )
         mapping = match_result.mapping
-        result = relabel_whisperx_segments(result, mapping)
         diagnostics = _merge_recognition_diagnostics(
             threshold=threshold,
             library_voiceprints=None,
             voiceprint_diagnostics=window_result.diagnostics,
             match_diagnostics=match_result.diagnostics,
         )
-        diagnostics_path = save_speaker_recognition_diagnostics(diagnostics, recording_path)
+        save_speaker_recognition_diagnostics(diagnostics, recording_path)
     else:
         voiceprint_model = None
         try:
@@ -569,7 +437,6 @@ def _recognize_speakers_in_diarized_result(
                 voiceprint_rejection_reasons=voiceprint_rejection_reasons,
             )
             mapping = match_result.mapping
-            result = relabel_whisperx_segments(result, mapping)
             diagnostics = _merge_recognition_diagnostics(
                 threshold=threshold,
                 library_voiceprints=library_voiceprints,
@@ -590,4 +457,4 @@ def _recognize_speakers_in_diarized_result(
                 del voiceprint_model
             _clear_cuda_cache_if_needed()
 
-    return mapping, result, diagnostics_path
+    return mapping, diagnostics

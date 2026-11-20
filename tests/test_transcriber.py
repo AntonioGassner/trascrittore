@@ -8,6 +8,7 @@ import pytest
 
 import src.asr.diarization as diarization
 import src.transcriber.runner as runner
+from src.asr.engine import EngineResult, SpeakerStretch, SpokenWord
 from src.asr.utils.config import SpeakerSettings, WhisperSettings
 from src.paths import slug
 from src.transcriber.transcript import (
@@ -32,10 +33,36 @@ TURNS = [
     _turn("Mario Rossi", 81.0, 90.0, "va bene"),
     _turn("ANONYMOUS_SPEAKER_01", 91.0, 95.0, "sono d'accordo con la proposta di rimandare tutto"),
 ]
-# Stretches of speech whisperX could not align word by word.
-UNALIGNED: list[dict[str, float]] = []
-# Windows where Whisper looped even when decoding them again.
-REPETITION_LOOPS: list[dict[str, float]] = []
+
+
+def _said(speaker: str, start: float, end: float, text: str) -> list[SpokenWord]:
+    """
+    The words of a stretch of speech, one after the other without pauses, as an engine gives them.
+    """
+    words = text.split()
+    step = (end - start) / len(words)
+    return [SpokenWord(word, start + i * step, start + (i + 1) * step, speaker) for i, word in enumerate(words)]
+
+
+# What an engine gives for the speech of TURNS: its own speakers, which recognition names or leaves anonymous.
+WORDS = [
+    *_said("SPEAKER_00", 3.0, 65.0, "buongiorno a tutti partiamo dal budget"),
+    *_said("SPEAKER_03", 66.0, 80.0, "io direi di rimandare"),
+    *_said("SPEAKER_00", 81.0, 90.0, "va bene"),
+    *_said("SPEAKER_01", 91.0, 95.0, "sono d'accordo con la proposta di rimandare tutto"),
+]
+STRETCHES = [
+    SpeakerStretch("SPEAKER_00", 3.0, 65.0),
+    SpeakerStretch("SPEAKER_03", 66.0, 80.0),
+    SpeakerStretch("SPEAKER_00", 81.0, 90.0),
+    SpeakerStretch("SPEAKER_01", 91.0, 95.0),
+]
+ENGINE_WARNINGS: list[str] = []
+RECOGNIZED = {
+    "SPEAKER_00": "Mario Rossi",
+    "SPEAKER_03": "ANONYMOUS_SPEAKER_03",
+    "SPEAKER_01": "ANONYMOUS_SPEAKER_01",
+}
 
 DIAGNOSTICS = {
     "speakers": {
@@ -196,8 +223,8 @@ def _payload(labels: dict[str, str] | None = None) -> dict[str, object]:
         device="cpu",
         compute_type="int8",
         fallback_reason="Nessuna GPU NVIDIA disponibile.",
-        unaligned=[],
-        repetition_loops=[],
+        engine="whisperx",
+        engine_warnings=[],
         elapsed_sec=301.26,
         turns=TURNS,
         labels=labels,
@@ -215,8 +242,8 @@ def test_build_payload_uses_display_labels_and_records_the_cpu_warning():
         device="cpu",
         compute_type="int8",
         fallback_reason="Nessuna GPU NVIDIA disponibile.",
-        unaligned=[],
-        repetition_loops=[],
+        engine="whisperx",
+        engine_warnings=[],
         elapsed_sec=301.26,
         turns=TURNS,
         labels=labels,
@@ -239,58 +266,30 @@ def test_build_payload_uses_display_labels_and_records_the_cpu_warning():
     }
 
 
-def test_build_payload_warns_about_speech_that_could_not_be_aligned():
+def test_build_payload_names_the_engine_and_gives_its_warnings_after_the_cpu_one():
     labels = display_labels(TURNS, "ANONYMOUS_")
 
     payload = build_payload(
         source_name="a.wav",
-        recording="C:\\Registrazioni\\a.wav",
+        recording="C:\Registrazioni\a.wav",
         duration_sec=95.0,
-        device="cuda",
-        compute_type="float16",
-        fallback_reason=None,
-        unaligned=[{"start_sec": 66.0, "end_sec": 80.5}, {"start_sec": 3725.0, "end_sec": 3731.0}],
-        repetition_loops=[],
+        device="cpu",
+        compute_type="int8",
+        fallback_reason="Nessuna GPU NVIDIA disponibile.",
+        engine="whisperx",
+        engine_warnings=["Un tratto non si sente bene: 00:01:06–00:01:20."],
         elapsed_sec=30.0,
         turns=TURNS,
         labels=labels,
         speakers=speaker_summaries(TURNS, labels, DIAGNOSTICS),
     )
 
-    warning = (
-        "In alcuni tratti il parlato non si è potuto allineare parola per parola, "
-        "e orari e chi parla sono approssimativi: 00:01:06–00:01:20, 01:02:05–01:02:11."
-    )
-    assert payload["warnings"] == [warning]
-    assert f"ATTENZIONE: i{warning[1:]}" in render_payload_text(payload).splitlines()
-
-
-def test_build_payload_warns_about_each_repetition_loop_that_could_not_be_undone():
-    labels = display_labels(TURNS, "ANONYMOUS_")
-
-    payload = build_payload(
-        source_name="a.wav",
-        recording="C:\\Registrazioni\\a.wav",
-        duration_sec=95.0,
-        device="cuda",
-        compute_type="float16",
-        fallback_reason=None,
-        unaligned=[],
-        repetition_loops=[{"start_sec": 381.2, "end_sec": 418.0}, {"start_sec": 3725.0, "end_sec": 3731.0}],
-        elapsed_sec=30.0,
-        turns=TURNS,
-        labels=labels,
-        speakers=speaker_summaries(TURNS, labels, DIAGNOSTICS),
-    )
-
+    assert payload["engine"] == "whisperx"
     assert payload["warnings"] == [
-        "In alcuni tratti la trascrizione si è inceppata ripetendo le stesse sillabe, "
-        "e lì può mancare del parlato: 00:06:21–00:06:58, 01:02:05–01:02:11."
+        "Elaborata su CPU invece che su GPU. Nessuna GPU NVIDIA disponibile.",
+        "Un tratto non si sente bene: 00:01:06–00:01:20.",
     ]
-    assert (
-        "ATTENZIONE: in alcuni tratti la trascrizione si è inceppata ripetendo le stesse sillabe, "
-        "e lì può mancare del parlato: 00:06:21–00:06:58, 01:02:05–01:02:11."
-    ) in render_payload_text(payload).splitlines()
+    assert "ATTENZIONE: un tratto non si sente bene: 00:01:06–00:01:20." in render_payload_text(payload).splitlines()
 
 
 def test_rename_speakers_changes_only_the_named_labels():
@@ -352,35 +351,22 @@ def _cpu_settings() -> WhisperSettings:
 @pytest.fixture
 def fake_pipeline(tmp_path, monkeypatch):
     """
-    Replace the ML steps with fakes that record their calls and produce saved artifacts.
+    Replace the engine and recognition, which run models, with fakes that record their calls.
+
+    The engine gives WORDS, STRETCHES and ENGINE_WARNINGS; recognition names its speakers as RECOGNIZED says.
     """
     calls: list[object] = []
     monkeypatch.setattr(diarization, "load_audio", lambda _path: np.zeros(16000 * 95, dtype=np.float32))
 
-    def fake_transcribe(path: str) -> str:
-        calls.append(("transcribe", Path(path).suffix))
-        asr_path = tmp_path / "artifacts" / "asr.json"
-        asr_path.parent.mkdir(exist_ok=True)
-        asr_path.write_text(json.dumps({"segments": [], "repetition_loops": REPETITION_LOOPS}), encoding="utf-8")
-        return str(asr_path)
+    def fake_engine(path: str, *, num_speakers: int | None, step: object) -> EngineResult:
+        calls.append(("whisperx", Path(path).suffix, num_speakers))
+        return EngineResult(words=WORDS, stretches=STRETCHES, warnings=ENGINE_WARNINGS)
 
-    monkeypatch.setattr(diarization, "transcribe_recording", fake_transcribe)
-    monkeypatch.setattr(diarization, "align_transcript", lambda _path: calls.append("align"))
-    monkeypatch.setattr(
-        diarization,
-        "diarize_transcript",
-        lambda _path, num_speakers=None: calls.append(("diarize", num_speakers)),
-    )
+    def fake_recognize(_path: str, stretches: list[SpeakerStretch]) -> tuple[dict[str, str], dict[str, object]]:
+        calls.append(("recognize", stretches))
+        return RECOGNIZED, DIAGNOSTICS
 
-    def fake_recognize(_path: str) -> tuple[str, str, str]:
-        calls.append("recognize")
-        transcript_path = tmp_path / "artifacts" / "transcript.json"
-        diagnostics_path = tmp_path / "artifacts" / "diagnostics.json"
-        transcript_path.parent.mkdir(exist_ok=True)
-        transcript_path.write_text(json.dumps({"date": None, "turns": TURNS, "unaligned": UNALIGNED}), encoding="utf-8")
-        diagnostics_path.write_text(json.dumps(DIAGNOSTICS), encoding="utf-8")
-        return "recognized.json", str(transcript_path), str(diagnostics_path)
-
+    monkeypatch.setattr(diarization, "transcribe_with_whisperx", fake_engine)
     monkeypatch.setattr(diarization, "recognize_speakers", fake_recognize)
     monkeypatch.setattr(runner, "get_whisper_settings", _cpu_settings)
     monkeypatch.setattr(runner, "get_speaker_settings", lambda: SpeakerSettings(anonymous_prefix="ANONYMOUS_"))
@@ -394,13 +380,13 @@ def test_run_writes_the_transcript_in_its_folder_and_moves_the_recording(tmp_pat
 
     summary = runner.run(str(audio), speakers=3)
 
-    assert fake_pipeline == [("transcribe", ".wav"), "align", ("diarize", 3), "recognize"]
+    assert fake_pipeline == [("whisperx", ".wav", 3), ("recognize", STRETCHES)]
     folder = tmp_path / "registrazione-di-prova-e"
     moved = folder / "registrazione-di-prova-e.m4a"
     txt_path = folder / "registrazione-di-prova-e-trascrizione.txt"
     json_path = folder / "registrazione-di-prova-e-trascrizione.json"
     assert not audio.exists() and moved.read_bytes() == b"not decoded: load_audio is faked"
-    assert sorted(path.name for path in tmp_path.iterdir()) == ["artifacts", "registrazione-di-prova-e"]
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["registrazione-di-prova-e"]
     text = txt_path.read_text(encoding="utf-8")
     assert "[00:01:06] Persona 1: io direi di rimandare" in text
     assert "ATTENZIONE: elaborata su CPU" in text
@@ -439,33 +425,52 @@ def test_run_ends_with_who_spoke_longest_first(tmp_path, capsys, fake_pipeline):
     assert "Se un nome è sbagliato, trascina il file .json su Trascrivi.bat e correggilo." in lines
 
 
-def test_run_warns_about_speech_that_could_not_be_aligned(tmp_path, monkeypatch, fake_pipeline):
-    monkeypatch.setitem(globals(), "UNALIGNED", [{"start_sec": 66.0, "end_sec": 80.0}])
+def test_the_transcript_is_written_from_what_the_engine_gives_and_names_it(tmp_path, monkeypatch, fake_pipeline):
+    monkeypatch.setitem(
+        globals(),
+        "WORDS",
+        [
+            *_said("A", 0.0, 2.0, "Buongiorno a tutti."),
+            *_said("B", 2.5, 4.0, "Ciao Anna, come stai? Allora"),
+            *_said("A", 4.0, 4.5, "ok"),
+            *_said("B", 4.5, 5.0, "partiamo."),
+            *_said("UNATTRIBUTED", 8.0, 9.0, "ecco"),
+        ],
+    )
+    monkeypatch.setitem(globals(), "RECOGNIZED", {"A": "Anna Verdi", "B": "ANONYMOUS_SPEAKER_B"})
     audio = tmp_path / "call.mp4"
     audio.write_bytes(b"x")
 
     summary = runner.run(str(audio))
 
     payload = json.loads(Path(summary["transcript_json"]).read_text(encoding="utf-8"))
-    assert payload["warnings"][1].endswith("orari e chi parla sono approssimativi: 00:01:06–00:01:20.")
-    assert summary["warnings"] == payload["warnings"]
-    assert Path(summary["transcript_txt"]).read_text(encoding="utf-8") == render_payload_text(payload)
+    assert (payload["engine"], summary["engine"]) == ("whisperx", "whisperx")
+    assert [(turn["speaker"], turn["start_sec"], turn["end_sec"], turn["text"]) for turn in payload["turns"]] == [
+        ("Anna Verdi", 0.0, 2.0, "Buongiorno a tutti."),
+        ("Persona 1", 2.5, 5.0, "Ciao Anna, come stai? Allora ok partiamo."),
+        ("Voce non attribuita", 8.0, 9.0, "ecco"),
+    ]
+    assert payload["turns"][1]["segments"] == [
+        {"start_sec": 2.5, "end_sec": 3.7, "text": "Ciao Anna, come stai?"},
+        {"start_sec": 3.7, "end_sec": 5.0, "text": "Allora ok partiamo."},
+    ]
 
 
-def test_run_warns_about_a_repetition_loop_that_could_not_be_undone(tmp_path, monkeypatch, fake_pipeline):
-    monkeypatch.setitem(globals(), "REPETITION_LOOPS", [{"start_sec": 30.0, "end_sec": 58.5}])
+def test_the_warnings_of_the_engine_reach_the_transcript(tmp_path, monkeypatch, fake_pipeline):
+    monkeypatch.setitem(globals(), "ENGINE_WARNINGS", ["Un tratto non si sente bene: 00:01:06–00:01:20."])
     audio = tmp_path / "call.mp4"
     audio.write_bytes(b"x")
 
     summary = runner.run(str(audio))
 
-    assert summary["warnings"][1].startswith("In alcuni tratti la trascrizione si è inceppata")
-    assert summary["warnings"][1].endswith(": 00:00:30–00:00:58.")
-    assert "ATTENZIONE: in alcuni tratti la trascrizione si è inceppata" in Path(summary["transcript_txt"]).read_text(encoding="utf-8")
+    payload = json.loads(Path(summary["transcript_json"]).read_text(encoding="utf-8"))
+    assert payload["warnings"][1] == "Un tratto non si sente bene: 00:01:06–00:01:20."
+    assert summary["warnings"] == payload["warnings"]
+    assert Path(summary["transcript_txt"]).read_text(encoding="utf-8") == render_payload_text(payload)
 
 
 def test_words_no_speaker_could_be_given_are_not_in_who_spoke(tmp_path, monkeypatch, capsys, fake_pipeline):
-    monkeypatch.setitem(globals(), "TURNS", TURNS + [_turn("UNATTRIBUTED", 90.0, 94.0, "mh")])
+    monkeypatch.setitem(globals(), "WORDS", WORDS + _said("UNATTRIBUTED", 96.0, 97.0, "ecco"))
     audio = tmp_path / "call.mp4"
     audio.write_bytes(b"x")
 
@@ -532,7 +537,7 @@ def test_run_again_after_a_failed_move_writes_in_the_same_folder(tmp_path, monke
     summary = runner.run(str(audio))
 
     assert summary["recording"] == str(tmp_path / "call" / "call.mp4") and summary["recording_moved"] is True
-    assert sorted(path.name for path in tmp_path.iterdir()) == ["artifacts", "call"]
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["call"]
 
 
 def test_run_again_says_the_recording_is_already_in_its_folder(tmp_path, capsys, fake_pipeline):
@@ -556,7 +561,7 @@ def test_run_again_in_a_folder_the_agent_renamed_writes_there(tmp_path, fake_pip
     again = runner.run(str(renamed / "call.mp4"))
 
     assert again["transcript_json"] == str(renamed / "call-trascrizione.json")
-    assert sorted(path.name for path in tmp_path.iterdir()) == ["2026-10-29-demo-prodotto-acme", "artifacts"]
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["2026-10-29-demo-prodotto-acme"]
 
 
 def test_run_keeps_apart_two_recordings_with_the_same_name(tmp_path, fake_pipeline):
@@ -623,10 +628,10 @@ def test_run_explains_gpu_out_of_memory(tmp_path, monkeypatch, capsys, fake_pipe
     audio = tmp_path / "call.wav"
     audio.write_bytes(b"x")
 
-    def out_of_memory(_path: str) -> None:
+    def out_of_memory(_path: str, **_options: object) -> None:
         raise RuntimeError("CUDA failed with error out of memory")
 
-    monkeypatch.setattr(diarization, "transcribe_recording", out_of_memory)
+    monkeypatch.setattr(diarization, "transcribe_with_whisperx", out_of_memory)
 
     summary = runner.run(str(audio))
 

@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import os
 from datetime import datetime, timedelta
-from typing import Any, Dict, Iterable, NamedTuple, Tuple
+from typing import Any, Dict, NamedTuple
 
+from src.asr.engine import SpokenWord
 from src.asr.transcript_cleaning import clean_transcript_turns, is_obvious_transcript_noise
 from src.asr.utils.config import config
 
@@ -91,12 +92,13 @@ def unaligned_stretches(result: Dict[str, Any]) -> list[dict[str, float]]:
     return stretches
 
 
-def _iter_words_with_speakers(result: Dict[str, Any]) -> Iterable[Tuple[str, str, float, float]]:
+def whisperx_words(result: Dict[str, Any]) -> list[SpokenWord]:
     """
-    Yield normalized (word, speaker_label, word_start_sec, word_end_sec) tuples from WhisperX output.
+    Return the words of a WhisperX result with their times and speakers.
 
-    A Whisper segment whisperX could not align yields its whole text as one item, over the segment's times.
+    A Whisper segment whisperX could not align gives its whole text as one word, over the segment's times.
     """
+    words: list[SpokenWord] = []
     previous_end = 0.0
     for seg in result.get("segments", []):
         segment_speaker = seg.get("speaker") or "UNATTRIBUTED"
@@ -104,7 +106,7 @@ def _iter_words_with_speakers(result: Dict[str, Any]) -> Iterable[Tuple[str, str
         if _is_unaligned(seg):
             start, end = _segment_times(seg)
             previous_end = max(previous_end, end)
-            yield " ".join(seg["text"].split()), segment_speaker, start, end
+            words.append(SpokenWord(" ".join(seg["text"].split()), start, end, segment_speaker))
             continue
         for w in seg.get("words", []):
             word = (w.get("word") or "").strip()
@@ -115,7 +117,8 @@ def _iter_words_with_speakers(result: Dict[str, Any]) -> Iterable[Tuple[str, str
             start = float(w.get("start", max(segment_start, previous_end)))
             end = float(w.get("end", start))
             previous_end = max(previous_end, end)
-            yield word, speaker, start, end
+            words.append(SpokenWord(word, start, end, speaker))
+    return words
 
 
 def _merge_adjacent_turns(turns: list[SpeakerTurn]) -> list[SpeakerTurn]:
@@ -243,11 +246,11 @@ def _move_sentence_edges(turns: list[SpeakerTurn]) -> list[SpeakerTurn]:
     return _merge_adjacent_turns(moved)
 
 
-def _speaker_turns(mapping: Dict[str, str], result: Dict[str, Any]) -> list[SpeakerTurn]:
+def _speaker_turns(mapping: Dict[str, str], words: list[SpokenWord]) -> list[SpeakerTurn]:
     turns: list[SpeakerTurn] = []
     current: SpeakerTurn | None = None
 
-    for word, raw_speaker, start, end in _iter_words_with_speakers(result):
+    for word, start, end, raw_speaker in words:
         speaker = mapping.get(raw_speaker, raw_speaker)
 
         if current is None or speaker != current.speaker:
@@ -299,14 +302,14 @@ def _segments(turn: SpeakerTurn) -> list[dict[str, Any]]:
 
 
 def build_transcript_turns(
-    result: Dict[str, Any],
+    words: list[SpokenWord],
     input_path: str,
     mapping: Dict[str, str] | None = None,
 ) -> list[dict[str, Any]]:
     """
-    Build cleaned speaker turns with time, start/end seconds and timed segments from a word-level result.
+    Build cleaned speaker turns with time, start/end seconds and timed segments from an engine's words.
 
-    `time` is wall-clock HH:MM when the filename encodes the recording start, and
+    `mapping` gives the label recognition gave each of the engine's speakers. `time` is wall-clock HH:MM when the filename encodes the recording start, and
     HH:MM:SS from the start of the recording otherwise.
     """
     recording_start = _parse_recording_start(input_path)
@@ -319,6 +322,6 @@ def build_transcript_turns(
             "text": " ".join(word.text for word in turn.words).strip(),
             "segments": _segments(turn),
         }
-        for turn in _speaker_turns(mapping or {}, result)
+        for turn in _speaker_turns(mapping or {}, words)
     ]
     return clean_transcript_turns(turns)

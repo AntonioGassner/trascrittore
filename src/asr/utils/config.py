@@ -7,14 +7,8 @@ from functools import lru_cache
 
 from src.asr.utils.device import DeviceChoice, limit_batch_size, probe_cuda, resolve_device
 from src.paths import (
-    DEFAULT_ALIGNED_TRANSCRIPTS_DIR,
     DEFAULT_CACHE_DIR,
-    DEFAULT_DIARIZATION_SEGMENTS_DIR,
-    DEFAULT_DIARIZED_TRANSCRIPTS_DIR,
-    DEFAULT_DIARIZED_WORDS_DIR,
     DEFAULT_VOICE_LIBRARY_DIR,
-    DEFAULT_RECOGNIZED_WORDS_DIR,
-    DEFAULT_RAW_ASR_DIR,
     DEFAULT_SPEAKER_RECOGNITION_DIAGNOSTICS_DIR,
     DEFAULT_SPEAKER_RECOGNITION_WINDOWS_DIR,
     normalize_path,
@@ -76,14 +70,7 @@ class VadSettings:
 
 @dataclass(frozen=True)
 class PathsSettings:
-    input_path: str
     voice_library_dir: str = DEFAULT_VOICE_LIBRARY_DIR
-    raw_asr_dir: str = DEFAULT_RAW_ASR_DIR
-    aligned_transcripts_dir: str = DEFAULT_ALIGNED_TRANSCRIPTS_DIR
-    diarization_segments_dir: str = DEFAULT_DIARIZATION_SEGMENTS_DIR
-    diarized_words_dir: str = DEFAULT_DIARIZED_WORDS_DIR
-    recognized_words_dir: str = DEFAULT_RECOGNIZED_WORDS_DIR
-    diarized_transcripts_dir: str = DEFAULT_DIARIZED_TRANSCRIPTS_DIR
     speaker_recognition_diagnostics_dir: str = DEFAULT_SPEAKER_RECOGNITION_DIAGNOSTICS_DIR
     speaker_recognition_windows_dir: str = DEFAULT_SPEAKER_RECOGNITION_WINDOWS_DIR
     cache_dir: str = DEFAULT_CACHE_DIR
@@ -182,6 +169,13 @@ def get_whisper_settings() -> WhisperSettings:
     )
 
 
+def get_engine() -> str:
+    """
+    Return the transcription engine that writes the words, one of src.asr.engine.ENGINES.
+    """
+    return config["transcription"]["engine"].strip()
+
+
 def get_diarization_settings() -> DiarizationSettings:
     """
     Return optional speaker-count constraints for diarization.
@@ -218,18 +212,7 @@ def get_paths_settings() -> PathsSettings:
     """
     output = config["paths_output"]
     return PathsSettings(
-        input_path=_normalize_path(config["paths"].get("input_path", "")),
         voice_library_dir=_normalize_path(config["paths"].get("voice_library_dir", DEFAULT_VOICE_LIBRARY_DIR)),
-        raw_asr_dir=_normalize_path(output.get("raw_asr_dir", DEFAULT_RAW_ASR_DIR)),
-        aligned_transcripts_dir=_normalize_path(output.get("aligned_transcripts_dir", DEFAULT_ALIGNED_TRANSCRIPTS_DIR)),
-        diarization_segments_dir=_normalize_path(
-            output.get("diarization_segments_dir", DEFAULT_DIARIZATION_SEGMENTS_DIR)
-        ),
-        diarized_words_dir=_normalize_path(output.get("diarized_words_dir", DEFAULT_DIARIZED_WORDS_DIR)),
-        recognized_words_dir=_normalize_path(output.get("recognized_words_dir", DEFAULT_RECOGNIZED_WORDS_DIR)),
-        diarized_transcripts_dir=_normalize_path(
-            output.get("diarized_transcripts_dir", DEFAULT_DIARIZED_TRANSCRIPTS_DIR)
-        ),
         speaker_recognition_diagnostics_dir=_normalize_path(
             output.get("speaker_recognition_diagnostics_dir", DEFAULT_SPEAKER_RECOGNITION_DIAGNOSTICS_DIR)
         ),

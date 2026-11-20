@@ -13,6 +13,8 @@ import os
 import re
 from pathlib import Path
 
+from src.asr.engine import ENGINES
+
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 # The container sets both; outside it the repository's defaults apply, and a person's file only when given.
@@ -23,6 +25,8 @@ DEFAULTS_PATH = PROJECT_ROOT / "docker" / "defaults.ini"
 _BOOLEANS = {"true", "false", "yes", "no", "on", "off"}
 _SECTION_RE = re.compile(r"\[(?P<name>.+)\]")
 _DELIMITER_RE = re.compile(r"[=:]")
+# Settings whose value is one of a few words.
+_CHOICES = {("transcription", "engine"): ENGINES}
 
 
 class SettingsError(RuntimeError):
@@ -77,9 +81,11 @@ def _kind(default: str) -> str | None:
     return None
 
 
-def _value_problem(value: str, default: str) -> str | None:
+def _value_problem(value: str, default: str, choices: tuple[str, ...] | None) -> str | None:
     kind = _kind(default)
     value = value.strip()
+    if choices and value not in choices:
+        return f"deve essere {' oppure '.join(choices)}."
     if kind == "bool" and value.lower() not in _BOOLEANS | {"1", "0"}:
         return "deve essere true oppure false."
     if kind == "int":
@@ -141,7 +147,7 @@ def _check_person_settings(
                     f"{name}, riga {line}: {key} non è un'impostazione della sezione [{section}]. "
                     "Correggila o cancellala."
                 )
-            problem = _value_problem(value, defaults.get(section, key))
+            problem = _value_problem(value, defaults.get(section, key), _CHOICES.get((section, key)))
             if problem:
                 raise SettingsError(f"{name}, riga {line}: {key} {problem}")
 

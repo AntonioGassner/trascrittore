@@ -85,6 +85,8 @@ these fields:
 - the paths of the transcript's folder and of its text and JSON files;
 - where the recording is now, and whether it moved;
 - the recording's duration and the elapsed time;
+- the transcription engine that wrote the words, which the transcript's JSON
+  file also names;
 - the device used, with a CPU warning on a PC without an NVIDIA GPU;
 - a warning listing the stretches where the transcription got stuck repeating
   the same syllables even when decoded again, so that speech may be missing there;

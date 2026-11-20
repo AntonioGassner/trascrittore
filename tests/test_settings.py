@@ -33,6 +33,10 @@ def test_the_persons_lines_replace_only_those_defaults(tmp_path):
     assert settings["matching"]["threshold"] == "0.575"
 
 
+def test_whisperx_writes_the_words_unless_the_person_chooses_otherwise():
+    assert load_settings(DEFAULTS_PATH, "")["transcription"]["engine"] == "whisperx"
+
+
 def test_a_file_saved_by_notepad_in_the_windows_code_page_is_read(tmp_path):
     settings = _settings(tmp_path, "[whisper]\ninitial_prompt = Registrazione con Niccolò.\n", encoding="cp1252")
 
@@ -59,6 +63,7 @@ def test_a_byte_order_mark_is_ignored(tmp_path):
         ("batch_size = 4\n", "trascrittore.ini, riga 1: prima di questa riga manca la sezione"),
         ("[whisper]\nbatch_size\n", "trascrittore.ini, riga 2: scrivi l'impostazione nella forma nome = valore."),
         ("[whisper]\nbatch_size = 4\nbatch_size = 2\n", "trascrittore.ini, riga 3: batch_size compare due volte"),
+        ("[transcription]\n; Il motore.\nengine = assembly\n", "trascrittore.ini, riga 3: engine deve essere whisperx."),
     ],
 )
 def test_a_line_the_transcriber_does_not_understand_is_named(tmp_path, text, expected):

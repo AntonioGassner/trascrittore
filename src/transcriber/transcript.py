@@ -151,35 +151,8 @@ def render_text(
     return "\n".join(lines)
 
 
-def _stretches(stretches: list[dict[str, float]]) -> str:
-    return ", ".join(
-        f"{format_offset(stretch['start_sec'])}–{format_offset(stretch['end_sec'])}" for stretch in stretches
-    )
-
-
-def _unaligned_warning(unaligned: list[dict[str, float]]) -> str:
-    return (
-        "In alcuni tratti il parlato non si è potuto allineare parola per parola, "
-        f"e orari e chi parla sono approssimativi: {_stretches(unaligned)}."
-    )
-
-
-def _loop_warning(repetition_loops: list[dict[str, float]]) -> str:
-    return (
-        "In alcuni tratti la trascrizione si è inceppata ripetendo le stesse sillabe, "
-        f"e lì può mancare del parlato: {_stretches(repetition_loops)}."
-    )
-
-
-def _warnings(
-    fallback_reason: str | None, unaligned: list[dict[str, float]], repetition_loops: list[dict[str, float]]
-) -> list[str]:
-    warnings = [f"{_CPU_WARNING_PREFIX}{fallback_reason}"] if fallback_reason else []
-    if repetition_loops:
-        warnings.append(_loop_warning(repetition_loops))
-    if unaligned:
-        warnings.append(_unaligned_warning(unaligned))
-    return warnings
+def _warnings(fallback_reason: str | None, engine_warnings: list[str]) -> list[str]:
+    return ([f"{_CPU_WARNING_PREFIX}{fallback_reason}"] if fallback_reason else []) + engine_warnings
 
 
 def build_payload(
@@ -190,8 +163,8 @@ def build_payload(
     device: str,
     compute_type: str,
     fallback_reason: str | None,
-    unaligned: list[dict[str, float]],
-    repetition_loops: list[dict[str, float]],
+    engine: str,
+    engine_warnings: list[str],
     elapsed_sec: float,
     turns: list[dict[str, Any]],
     labels: dict[str, str],
@@ -200,16 +173,16 @@ def build_payload(
     """
     Build the machine-readable transcript saved next to the text file.
 
-    `unaligned` holds the stretches whose speech whisperX could not align word by word, and
-    `repetition_loops` the windows where Whisper looped even when decoding them again.
+    `engine` is the transcription engine that wrote the words, and `engine_warnings` its warnings about them.
     """
     return {
         "file": source_name,
         "recording": recording,
         "duration_sec": round(duration_sec, 1),
+        "engine": engine,
         "device": device,
         "compute_type": compute_type,
-        "warnings": _warnings(fallback_reason, unaligned, repetition_loops),
+        "warnings": _warnings(fallback_reason, engine_warnings),
         "elapsed_sec": round(elapsed_sec, 1),
         "speakers": speakers,
         "turns": [
