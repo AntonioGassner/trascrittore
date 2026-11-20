@@ -4,7 +4,7 @@ import os
 from datetime import datetime, timedelta
 from typing import Any, Dict, NamedTuple
 
-from src.asr.engine import SpokenWord
+from src.asr.engine import UNATTRIBUTED, SpokenWord
 from src.asr.transcript_cleaning import clean_transcript_turns, is_obvious_transcript_noise
 from src.asr.utils.config import config
 
@@ -101,7 +101,7 @@ def whisperx_words(result: Dict[str, Any]) -> list[SpokenWord]:
     words: list[SpokenWord] = []
     previous_end = 0.0
     for seg in result.get("segments", []):
-        segment_speaker = seg.get("speaker") or "UNATTRIBUTED"
+        segment_speaker = seg.get("speaker") or UNATTRIBUTED
         segment_start = float(seg.get("start", 0.0))
         if _is_unaligned(seg):
             start, end = _segment_times(seg)

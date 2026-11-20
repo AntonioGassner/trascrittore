@@ -220,7 +220,7 @@ def _transcribe(source: Path, *, speakers: int | None, out_dir: str | None, engi
     _say(f"File: {source.name}")
     _say(f"Motore di trascrizione: {ENGINES[engine]}")
     # The device matters to the person only when WhisperX writes the words on it.
-    whisperx_on_cpu = engine == "whisperx" and settings.fallback_reason
+    cpu_fallback = settings.fallback_reason if engine == "whisperx" else None
     if engine == "whisperx":
         for line in _device_lines(settings):
             _say(line)
@@ -247,9 +247,7 @@ def _transcribe(source: Path, *, speakers: int | None, out_dir: str | None, engi
 
         step = partial(_step, itertools.count(1))
         if engine == "assemblyai":
-            result = assemblyai.transcribe_with_assemblyai(
-                work_copy, num_speakers=speakers, key=key, step=step
-            )
+            result = assemblyai.transcribe_with_assemblyai(work_copy, num_speakers=speakers, key=key, step=step)
         else:
             result = diarization.transcribe_with_whisperx(work_copy, num_speakers=speakers, step=step)
         mapping, diagnostics = step("Riconoscimento delle voci", diarization.recognize_speakers, work_copy, result.stretches)
@@ -266,7 +264,7 @@ def _transcribe(source: Path, *, speakers: int | None, out_dir: str | None, engi
         duration_sec=duration_sec,
         device=settings.device,
         compute_type=settings.compute_type,
-        fallback_reason=settings.fallback_reason if whisperx_on_cpu else None,
+        fallback_reason=cpu_fallback,
         engine=engine,
         model=result.model,
         engine_warnings=result.warnings,
@@ -303,7 +301,7 @@ def _transcribe(source: Path, *, speakers: int | None, out_dir: str | None, engi
         _say("La registrazione è già nella cartella.")
     else:
         _say("La registrazione è rimasta dov'era.")
-    if whisperx_on_cpu:
+    if cpu_fallback:
         for line in _cpu_alert(settings):
             _say(line)
     _say(_RULE)

@@ -17,7 +17,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable
 
-from src.asr.engine import EngineResult, SpeakerStretch, SpokenWord
+from src.asr.engine import UNATTRIBUTED, EngineResult, SpeakerStretch, SpokenWord
 
 
 # Sound and transcripts sent here are processed in the European Union; every call must use the same region.
@@ -34,7 +34,6 @@ _UPLOAD_TIMEOUT_SEC = 3600.0
 _SOUND_RATE = 16000
 # AssemblyAI calls its speakers "A", "B"...: with this in front they read like WhisperX's.
 _SPEAKER_PREFIX = "SPEAKER_"
-_UNATTRIBUTED = "UNATTRIBUTED"
 
 
 class AssemblyAIError(RuntimeError):
@@ -143,7 +142,7 @@ def _delete(transcript_id: str, key: str) -> None:
 
 
 def _speaker(item: dict[str, Any]) -> str:
-    return f"{_SPEAKER_PREFIX}{item['speaker']}" if item.get("speaker") else _UNATTRIBUTED
+    return f"{_SPEAKER_PREFIX}{item['speaker']}" if item.get("speaker") else UNATTRIBUTED
 
 
 def _words(answer: dict[str, Any]) -> list[SpokenWord]:

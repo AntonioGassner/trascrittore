@@ -6,14 +6,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from src.asr.engine import ENGINES
+from src.asr.engine import ENGINES, UNATTRIBUTED
 from src.asr.utils.output_format import format_offset
 
 
 # A transcript's files are "<name>-trascrizione.txt" and "<name>-trascrizione.json".
 TRANSCRIPT_SUFFIX = "-trascrizione"
 ANONYMOUS_DISPLAY_PREFIX = "Persona"
-UNATTRIBUTED_LABEL = "UNATTRIBUTED"
 UNATTRIBUTED_DISPLAY = "Voce non attribuita"
 _CPU_WARNING_PREFIX = "Elaborata su CPU invece che su GPU. "
 # Windows whose voiceprint was, or could have been, computed to recognize a speaker; "skipped" ones failed.
@@ -33,7 +32,7 @@ def display_labels(turns: list[dict[str, Any]], anonymous_prefix: str) -> dict[s
         speaker = turn["speaker"]
         if speaker in labels:
             continue
-        if speaker == UNATTRIBUTED_LABEL:
+        if speaker == UNATTRIBUTED:
             labels[speaker] = UNATTRIBUTED_DISPLAY
         elif anonymous_prefix and speaker.startswith(anonymous_prefix):
             anonymous_count += 1

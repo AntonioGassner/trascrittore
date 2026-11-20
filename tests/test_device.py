@@ -117,10 +117,10 @@ def test_falling_back_to_the_cpu_warns_nobody_by_itself(monkeypatch, caplog):
     monkeypatch.setitem(config_module.config["whisper"], "device", "auto")
     try:
         with caplog.at_level(logging.DEBUG):
-            choice = config_module._device_choice()
+            settings = config_module.get_whisper_settings()
     finally:
         config_module._device_choice.cache_clear()
 
     # Only WhisperX's transcription tells the person, since only it is slow on the CPU.
-    assert choice.device == "cpu"
+    assert settings.device == "cpu"
     assert [record for record in caplog.records if record.levelno >= logging.WARNING] == []

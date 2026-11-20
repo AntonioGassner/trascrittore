@@ -13,6 +13,8 @@ from typing import NamedTuple
 
 # The values of the engine setting, with the name the person reads.
 ENGINES = {"assemblyai": "AssemblyAI", "whisperx": "WhisperX"}
+# The speaker of words nobody could be given.
+UNATTRIBUTED = "UNATTRIBUTED"
 
 
 class SpokenWord(NamedTuple):
@@ -20,7 +22,7 @@ class SpokenWord(NamedTuple):
     A word, in seconds from the start of the recording, with the engine's label of who said it.
 
     Speech the engine could not split into timed words is one SpokenWord holding all its words.
-    Words nobody could be given have the speaker "UNATTRIBUTED".
+    Words nobody could be given have the speaker UNATTRIBUTED.
     """
 
     text: str
