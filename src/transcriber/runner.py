@@ -16,7 +16,7 @@ import tempfile
 import time
 from functools import partial
 from pathlib import Path, PureWindowsPath
-from typing import Any, Callable, Iterator
+from typing import Any, Callable, Iterator, NamedTuple
 
 import soundfile as sf
 
@@ -59,6 +59,21 @@ _RULE = "=" * 70
 _ALERT = "!" * 70
 
 
+class _Transcript(NamedTuple):
+    payload: dict[str, Any]
+    txt_path: Path
+    json_path: Path
+
+
+def _transcript_stem(name: str, engine: str, *, side_by_side: bool) -> str:
+    """
+    The name an engine's transcript files start with.
+
+    Side by side, AssemblyAI's transcript keeps the usual name, so naming and fix-transcript take it as any other.
+    """
+    return f"{name}-{engine}" if side_by_side and engine != "assemblyai" else name
+
+
 def _holds_another_recording(folder: Path, name: str, recording: str) -> bool:
     """
     Whether the folder holds a recording called <name>, or the transcript of a recording other than this one.
@@ -93,7 +108,9 @@ def transcript_place(recording_path: str | os.PathLike[str], out_dir: str | None
     here = source.parent
     # In the container the folder is mounted under another name: its name on the PC is the one to compare.
     # With both engines, a folder may hold only WhisperX's transcript, when AssemblyAI failed.
-    transcripts = (here / f"{stem}{TRANSCRIPT_SUFFIX}.json" for stem in (name, f"{name}-whisperx"))
+    transcripts = (
+        here / f"{_transcript_stem(name, engine, side_by_side=True)}{TRANSCRIPT_SUFFIX}.json" for engine in ENGINES
+    )
     if PureWindowsPath(host_path(here)).name == name or any(transcript.is_file() for transcript in transcripts):
         return here, name, None
     base, count = name, 1
@@ -182,13 +199,14 @@ def _who_sentence(payload: dict[str, Any], side_by_side: bool) -> str:
     return sentence
 
 
-def _transcript_summary(payload: dict[str, Any], txt_path: Path, json_path: Path) -> dict[str, Any]:
+def _transcript_summary(transcript: _Transcript) -> dict[str, Any]:
+    payload = transcript.payload
     return {
         "engine": payload["engine"],
         "status": OK,
         "model": payload["model"],
-        "transcript_txt": host_path(txt_path),
-        "transcript_json": host_path(json_path),
+        "transcript_txt": host_path(transcript.txt_path),
+        "transcript_json": host_path(transcript.json_path),
         "device": payload["device"],
         "compute_type": payload["compute_type"],
         "warnings": payload["warnings"],
@@ -200,7 +218,7 @@ def _transcript_summary(payload: dict[str, Any], txt_path: Path, json_path: Path
 
 
 def _summary(
-    transcripts: list[tuple[dict[str, Any], Path, Path]],
+    transcripts: list[_Transcript],
     failed: dict[str, str],
     *,
     side_by_side: bool,
@@ -212,9 +230,9 @@ def _summary(
 
     `failed` gives, side by side, why each engine that wrote no transcript failed.
     """
-    payload, txt_path, _json_path = transcripts[0]
+    payload = transcripts[0].payload
     sentences = [f"Trascrizione completata in {format_duration(payload['elapsed_sec'])}."]
-    sentences += [_who_sentence(each, side_by_side) for each, _txt_path, _json_path in transcripts]
+    sentences += [_who_sentence(transcript.payload, side_by_side) for transcript in transcripts]
     sentences += failed.values()
     if move_problem:
         sentences.append(_stayed(move_problem))
@@ -222,15 +240,15 @@ def _summary(
         "command": COMMAND,
         "status": OK,
         "message": " ".join(sentences),
-        "folder": host_path(txt_path.parent),
+        "folder": host_path(transcripts[0].txt_path.parent),
         "recording": payload["recording"],
         "recording_moved": moved,
         "duration_sec": payload["duration_sec"],
         "elapsed_sec": payload["elapsed_sec"],
     }
     if not side_by_side:
-        return {**summary, **_transcript_summary(*transcripts[0])}
-    by_engine = {each["engine"]: _transcript_summary(each, txt, json_) for each, txt, json_ in transcripts}
+        return {**summary, **_transcript_summary(transcripts[0])}
+    by_engine = {transcript.payload["engine"]: _transcript_summary(transcript) for transcript in transcripts}
     by_engine |= {engine: {"engine": engine, "status": FAILED, "message": why} for engine, why in failed.items()}
     return {**summary, "transcripts": [by_engine[engine] for engine in ENGINES]}
 
@@ -316,8 +334,7 @@ def _transcribe(source: Path, *, speakers: int | None, out_dir: str | None, engi
     transcripts = []
     for engine_name, result, turns, diagnostics in written:
         labels = display_labels(turns, get_speaker_settings().anonymous_prefix)
-        # Side by side, AssemblyAI's transcript keeps the usual name, so naming and fix-transcript take it as any other.
-        stem = f"{name}-{engine_name}" if engine == BOTH and engine_name != "assemblyai" else name
+        stem = _transcript_stem(name, engine_name, side_by_side=side_by_side)
         txt_path = folder / f"{stem}{TRANSCRIPT_SUFFIX}.txt"
         json_path = folder / f"{stem}{TRANSCRIPT_SUFFIX}.json"
         payload = build_payload(
@@ -336,18 +353,19 @@ def _transcribe(source: Path, *, speakers: int | None, out_dir: str | None, engi
             speakers=speaker_summaries(turns, labels, diagnostics),
         )
         _write_outputs(txt_path, json_path, payload)
-        transcripts.append((payload, txt_path, json_path))
+        transcripts.append(_Transcript(payload, txt_path, json_path))
     # The files exist before the recording moves, and name it where it really is afterwards.
     move_problem = _move_recording(source, destination) if destination else None
     moved = destination is not None and move_problem is None
     if moved:
-        for payload, txt_path, json_path in transcripts:
-            payload["file"], payload["recording"] = destination.name, host_path(destination)
-            _write_outputs(txt_path, json_path, payload)
+        for transcript in transcripts:
+            transcript.payload["file"], transcript.payload["recording"] = destination.name, host_path(destination)
+            _write_outputs(transcript.txt_path, transcript.json_path, transcript.payload)
     _say("")
     _say(_RULE)
     _say(f"Fatto in {format_duration(elapsed_sec)}.")
-    for payload, _txt_path, _json_path in transcripts:
+    for transcript in transcripts:
+        payload = transcript.payload
         of = _of(payload, side_by_side)
         if not payload["turns"]:
             _say(f"Nella registrazione non ho trovato parlato{of}.")
@@ -357,16 +375,17 @@ def _transcribe(source: Path, *, speakers: int | None, out_dir: str | None, engi
             _say(f"  - {label}: {minutes}")
     for why in failed.values():
         _say(why)
-    if any(speaker["recognized"] for payload, _txt_path, _json_path in transcripts for speaker in payload["speakers"]):
+    if any(speaker["recognized"] for transcript in transcripts for speaker in transcript.payload["speakers"]):
         _say("Se un nome è sbagliato, trascina il file .json su Trascrivi.bat e correggilo.")
     if side_by_side:
         _say(f"Nella cartella {host_path(folder)} trovi le trascrizioni:")
-        for index, (payload, txt_path, json_path) in enumerate(transcripts, start=1):
+        for index, transcript in enumerate(transcripts, start=1):
             end = "." if index == len(transcripts) else ";"
-            _say(f"  - di {ENGINES[payload['engine']]}, '{txt_path.name}' e '{json_path.name}'{end}")
+            txt_name, json_name = transcript.txt_path.name, transcript.json_path.name
+            _say(f"  - di {ENGINES[transcript.payload['engine']]}, '{txt_name}' e '{json_name}'{end}")
     else:
-        payload, txt_path, json_path = transcripts[0]
-        _say(f"Nella cartella {host_path(folder)} trovi '{txt_path.name}' e '{json_path.name}'.")
+        transcript = transcripts[0]
+        _say(f"Nella cartella {host_path(folder)} trovi '{transcript.txt_path.name}' e '{transcript.json_path.name}'.")
     if moved:
         _say(f"Ho spostato lì anche la registrazione, come '{destination.name}'.")
     elif move_problem:
