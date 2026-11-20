@@ -95,21 +95,37 @@ see [Development](#development).
 
 ## How it works
 
-`python -m src.transcriber transcribe <recording> [--speakers N] [--out-dir DIR]` runs
+`python -m src.transcriber transcribe <recording> [--speakers N] [--out-dir DIR] [--engine E]` runs
 four steps on a 16 kHz copy of the recording. The transcription engine, the
-`engine` setting under `[transcription]`, runs the first three; WhisperX is
-the only one so far:
+`engine` setting under `[transcription]` or `--engine` for one run, runs the
+first three. With `assemblyai`, the default:
+
+1. sound extraction: ffmpeg writes the copy as mono FLAC, without picture, tags or chapters;
+2. upload: the FLAC file's bytes, without its name, to AssemblyAI's European endpoint
+   (`api.eu.assemblyai.com`), and a request for universal-3-5-pro in Italian with
+   speaker labels, and the exact speaker count when given;
+3. transcription: the answer is fetched, and the transcript is deleted at AssemblyAI at
+   once, which deletes the upload with it, even when the transcription failed.
+
+The key is `ASSEMBLYAI_API_KEY`, which the command line loads from `.env`; without
+it the run stops with the status `assemblyai_key_missing` before anything is
+sent. The FLAC file lives only in the run's working folder, and the answer only in memory.
+With `whisperx`, nothing leaves the PC:
 
 1. transcription: WhisperX with faster-whisper large-v3, pyannote VAD, Italian;
 2. word alignment: wav2vec2 for Italian;
-3. speaker separation: pyannote community-1, with the exact speaker count when given;
+3. speaker separation: pyannote community-1, with the exact speaker count when given.
+
+Then, with either engine:
+
 4. speaker recognition: pyannote/embedding voiceprints of fixed windows, overlapped
    speech excluded, matched against the voice library with a threshold and a margin.
 
 The engine gives the words with their times and speakers, each speaker's
 stretches of speech, and its warnings (`src/asr/engine.py`); recognition and
 the transcript work from that alone. The JSON and the result summary name the
-engine in `engine`. Unrecognized voices become "Persona 1..N". The transcript goes into a folder
+engine in `engine` and its model in `model`, and the text names both. Only
+WhisperX warns about running on the CPU. Unrecognized voices become "Persona 1..N". The transcript goes into a folder
 next to the recording named after its slug: no accents, lowercase, each run of
 other characters one hyphen. Once both files are written, the recording moves
 into it as `<slug>.<ext>`, and the JSON is rewritten with its new place; a
@@ -207,7 +223,7 @@ steps.
 
 ```powershell
 uv sync
-copy .env.example .env               # set HF_TOKEN
+copy .env.example .env               # set HF_TOKEN and ASSEMBLYAI_API_KEY
 # optional: a trascrittore.ini with the local folders, and TRANSCRIBER_SETTINGS=trascrittore.ini in .env
 .venv\Scripts\python -m src.transcriber transcribe "C:\path\to\Registrazione.m4a" --speakers 3
 .venv\Scripts\python -m pytest -q

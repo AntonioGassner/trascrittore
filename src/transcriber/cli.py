@@ -11,6 +11,7 @@ import argparse
 import sys
 from typing import Any
 
+from src.asr.engine import ENGINES
 from src.settings import SettingsError
 from src.transcriber.summary import INVALID_ARGUMENTS, INVALID_SETTINGS, emit, failure, say
 
@@ -54,6 +55,12 @@ def _parser() -> _Parser:
         "--out-dir",
         default=None,
         help="dove creare la cartella della trascrizione (default: accanto alla registrazione, che poi ci sposta)",
+    )
+    transcribe.add_argument(
+        "--engine",
+        choices=ENGINES,
+        default=None,
+        help="chi scrive le parole di questa registrazione (default: engine in trascrittore.ini, di solito assemblyai)",
     )
 
     name = commands.add_parser(
@@ -115,7 +122,7 @@ def _parser() -> _Parser:
 def _transcribe(args: argparse.Namespace) -> dict[str, Any]:
     from src.transcriber import runner
 
-    return runner.run(args.recording, speakers=args.speakers, out_dir=args.out_dir)
+    return runner.run(args.recording, speakers=args.speakers, out_dir=args.out_dir, engine=args.engine)
 
 
 def _name(args: argparse.Namespace) -> dict[str, Any]:

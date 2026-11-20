@@ -80,6 +80,7 @@ def test_whisperx_gives_its_words_with_times_and_speakers_and_each_speakers_stre
     result = _transcribe(num_speakers=2, steps=steps)
 
     assert steps == ["Trascrizione del parlato", "Allineamento delle parole", "Separazione delle voci"]
+    assert result.model == "large-v3"
     assert fake_models["num_speakers"] == 2
     assert result.words == [
         SpokenWord("Siamo", 0.0, 0.4, "SPEAKER_00"),

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from src.asr.engine import ENGINES
 from src.asr.utils.output_format import format_offset
 
 
@@ -119,6 +120,8 @@ def render_text(
     source_name: str,
     duration_sec: float,
     device: str,
+    engine: str | None,
+    model: str | None,
     warnings: list[str],
     turns: list[dict[str, Any]],
     labels: dict[str, str],
@@ -137,8 +140,10 @@ def render_text(
     lines = [
         f"Trascrizione di: {source_name}",
         f"Durata: {format_offset(duration_sec)} · Elaborata su {'GPU' if device.startswith('cuda') else 'CPU'}",
-        f"Chi parla: {speakers or 'nessuno'}",
     ]
+    if engine:
+        lines.append(f"Motore di trascrizione: {ENGINES[engine]}, modello {model}")
+    lines.append(f"Chi parla: {speakers or 'nessuno'}")
     for warning in warnings:
         # Each warning is a sentence of its own in the JSON file; here it goes on after "ATTENZIONE:".
         lines.append(f"ATTENZIONE: {warning[:1].lower()}{warning[1:]}")
@@ -164,6 +169,7 @@ def build_payload(
     compute_type: str,
     fallback_reason: str | None,
     engine: str,
+    model: str,
     engine_warnings: list[str],
     elapsed_sec: float,
     turns: list[dict[str, Any]],
@@ -173,13 +179,15 @@ def build_payload(
     """
     Build the machine-readable transcript saved next to the text file.
 
-    `engine` is the transcription engine that wrote the words, and `engine_warnings` its warnings about them.
+    `engine` is the transcription engine that wrote the words, `model` its model that did, and `engine_warnings`
+    its warnings about them.
     """
     return {
         "file": source_name,
         "recording": recording,
         "duration_sec": round(duration_sec, 1),
         "engine": engine,
+        "model": model,
         "device": device,
         "compute_type": compute_type,
         "warnings": _warnings(fallback_reason, engine_warnings),
@@ -208,6 +216,9 @@ def render_payload_text(payload: dict[str, Any]) -> str:
         source_name=payload["file"],
         duration_sec=float(payload["duration_sec"]),
         device=payload["device"],
+        # A transcript written before the engine was recorded names neither, and can still be renamed.
+        engine=payload.get("engine"),
+        model=payload.get("model"),
         warnings=payload["warnings"],
         turns=turns,
         labels={turn["speaker"]: turn["speaker"] for turn in turns},

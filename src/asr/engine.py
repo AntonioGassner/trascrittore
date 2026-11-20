@@ -11,8 +11,8 @@ from dataclasses import dataclass
 from typing import NamedTuple
 
 
-# The values of the engine setting.
-ENGINES = ("whisperx",)
+# The values of the engine setting, with the name the person reads.
+ENGINES = {"assemblyai": "AssemblyAI", "whisperx": "WhisperX"}
 
 
 class SpokenWord(NamedTuple):
@@ -39,6 +39,8 @@ class SpeakerStretch(NamedTuple):
 
 @dataclass(frozen=True)
 class EngineResult:
+    # The engine's model that wrote the words, such as "large-v3".
+    model: str
     words: list[SpokenWord]
     stretches: list[SpeakerStretch]
     # Sentences for the person, in Italian, such as the stretches where the words may be missing.

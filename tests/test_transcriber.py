@@ -1,12 +1,19 @@
 from __future__ import annotations
 
+import io
 import json
+import logging
+import subprocess
+import urllib.error
 from pathlib import Path
+from typing import Callable
 
 import numpy as np
 import pytest
+import whisperx
 
 import src.asr.diarization as diarization
+import src.asr.utils.config as config
 import src.transcriber.runner as runner
 from src.asr.engine import EngineResult, SpeakerStretch, SpokenWord
 from src.asr.utils.config import SpeakerSettings, WhisperSettings
@@ -117,6 +124,8 @@ def test_render_text_lists_speakers_and_timestamped_turns():
         source_name="Registrazione budget.m4a",
         duration_sec=3725.0,
         device="cuda",
+        engine="whisperx",
+        model="large-v3",
         warnings=[],
         turns=TURNS,
         labels=labels,
@@ -125,6 +134,7 @@ def test_render_text_lists_speakers_and_timestamped_turns():
     assert text.splitlines() == [
         "Trascrizione di: Registrazione budget.m4a",
         "Durata: 01:02:05 · Elaborata su GPU",
+        "Motore di trascrizione: WhisperX, modello large-v3",
         "Chi parla: Mario Rossi (1 min), Persona 1 (<1 min), Persona 2 (<1 min)",
         "",
         "[00:00:03] Mario Rossi: buongiorno a tutti partiamo dal budget",
@@ -145,6 +155,8 @@ def test_render_text_leaves_unattributed_words_out_of_the_speakers():
         source_name="a.wav",
         duration_sec=70.0,
         device="cuda",
+        engine="whisperx",
+        model="large-v3",
         warnings=[],
         turns=turns,
         labels=display_labels(turns, "ANONYMOUS_"),
@@ -159,6 +171,8 @@ def test_render_text_warns_when_processed_on_cpu():
         source_name="a.wav",
         duration_sec=10.0,
         device="cpu",
+        engine="whisperx",
+        model="large-v3",
         warnings=["Elaborata su CPU invece che su GPU. Nessuna GPU NVIDIA disponibile."],
         turns=[],
         labels={},
@@ -224,6 +238,7 @@ def _payload(labels: dict[str, str] | None = None) -> dict[str, object]:
         compute_type="int8",
         fallback_reason="Nessuna GPU NVIDIA disponibile.",
         engine="whisperx",
+        model="large-v3",
         engine_warnings=[],
         elapsed_sec=301.26,
         turns=TURNS,
@@ -243,6 +258,7 @@ def test_build_payload_uses_display_labels_and_records_the_cpu_warning():
         compute_type="int8",
         fallback_reason="Nessuna GPU NVIDIA disponibile.",
         engine="whisperx",
+        model="large-v3",
         engine_warnings=[],
         elapsed_sec=301.26,
         turns=TURNS,
@@ -277,6 +293,7 @@ def test_build_payload_names_the_engine_and_gives_its_warnings_after_the_cpu_one
         compute_type="int8",
         fallback_reason="Nessuna GPU NVIDIA disponibile.",
         engine="whisperx",
+        model="large-v3",
         engine_warnings=["Un tratto non si sente bene: 00:01:06–00:01:20."],
         elapsed_sec=30.0,
         turns=TURNS,
@@ -290,6 +307,17 @@ def test_build_payload_names_the_engine_and_gives_its_warnings_after_the_cpu_one
         "Un tratto non si sente bene: 00:01:06–00:01:20.",
     ]
     assert "ATTENZIONE: un tratto non si sente bene: 00:01:06–00:01:20." in render_payload_text(payload).splitlines()
+
+
+def test_a_transcript_written_before_the_engine_was_recorded_is_still_rendered():
+    payload = {key: value for key, value in _payload().items() if key not in ("engine", "model")}
+
+    text = render_payload_text(rename_speakers(payload, {"Persona 1": "Luca Bianchi"}))
+
+    assert text.splitlines()[1:3] == [
+        "Durata: 00:01:36 · Elaborata su CPU",
+        "Chi parla: Mario Rossi (1 min), Luca Bianchi (<1 min), Persona 2 (<1 min)",
+    ]
 
 
 def test_rename_speakers_changes_only_the_named_labels():
@@ -360,7 +388,7 @@ def fake_pipeline(tmp_path, monkeypatch):
 
     def fake_engine(path: str, *, num_speakers: int | None, step: object) -> EngineResult:
         calls.append(("whisperx", Path(path).suffix, num_speakers))
-        return EngineResult(words=WORDS, stretches=STRETCHES, warnings=ENGINE_WARNINGS)
+        return EngineResult(model="large-v3", words=WORDS, stretches=STRETCHES, warnings=ENGINE_WARNINGS)
 
     def fake_recognize(_path: str, stretches: list[SpeakerStretch]) -> tuple[dict[str, str], dict[str, object]]:
         calls.append(("recognize", stretches))
@@ -370,6 +398,8 @@ def fake_pipeline(tmp_path, monkeypatch):
     monkeypatch.setattr(diarization, "recognize_speakers", fake_recognize)
     monkeypatch.setattr(runner, "get_whisper_settings", _cpu_settings)
     monkeypatch.setattr(runner, "get_speaker_settings", lambda: SpeakerSettings(anonymous_prefix="ANONYMOUS_"))
+    # WhisperX writes the words in the tests that do not choose AssemblyAI.
+    monkeypatch.setitem(config.config["transcription"], "engine", "whisperx")
     return calls
 
 
@@ -665,3 +695,267 @@ def test_run_reports_a_missing_file(tmp_path, capsys):
 
     assert summary["status"] == "file_not_found"
     assert "File non trovato" in capsys.readouterr().err
+
+
+KEY = "invented-key-0123456789"
+# An answer of AssemblyAI's, invented: times in milliseconds, speakers "A", "B"..., a word given to nobody.
+ANSWER = {
+    "id": "t-1",
+    "status": "completed",
+    "audio_duration": 95,
+    "words": [
+        {"text": "Buongiorno", "start": 0, "end": 600, "speaker": "A"},
+        {"text": "a", "start": 600, "end": 800, "speaker": "A"},
+        {"text": "tutti.", "start": 800, "end": 2000, "speaker": "A"},
+        {"text": "Ciao", "start": 2500, "end": 3000, "speaker": "B"},
+        {"text": "Mario.", "start": 3000, "end": 4000, "speaker": "B"},
+        {"text": "ecco", "start": 8000, "end": 9000, "speaker": None},
+    ],
+    "utterances": [
+        {"speaker": "A", "start": 0, "end": 2000, "text": "Buongiorno a tutti."},
+        {"speaker": "B", "start": 2500, "end": 4000, "text": "Ciao Mario."},
+    ],
+}
+
+
+class _Answer:
+    def __init__(self, body: dict[str, object]):
+        self._body = json.dumps(body).encode("utf-8")
+
+    def __enter__(self) -> "_Answer":
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        pass
+
+    def read(self) -> bytes:
+        return self._body
+
+
+class FakeAssemblyAI:
+    """
+    AssemblyAI's service, invented: it keeps every request it gets and answers with ANSWER.
+
+    Each request is (method, URL, headers, body), the body as bytes for an upload and as JSON otherwise.
+    """
+
+    def __init__(self) -> None:
+        self.requests: list[tuple[str, str, dict[str, str], object]] = []
+        # Called as the upload arrives, before it is kept.
+        self.on_upload: Callable[[], None] = lambda: None
+        # An HTTP status and body to answer every request with, instead of answering it.
+        self.refuse: tuple[int, dict[str, object]] | None = None
+
+    def __call__(self, request, timeout: float) -> _Answer:
+        if request.full_url.endswith("/v2/upload"):
+            self.on_upload()
+        data = request.data.read() if hasattr(request.data, "read") else request.data
+        body = data if request.full_url.endswith("/v2/upload") or data is None else json.loads(data)
+        self.requests.append((request.get_method(), request.full_url, dict(request.header_items()), body))
+        if self.refuse:
+            status, said = self.refuse
+            raise urllib.error.HTTPError(request.full_url, status, "", {}, io.BytesIO(json.dumps(said).encode()))
+        path = request.full_url.split(".com", 1)[1]
+        if path == "/v2/upload":
+            return _Answer({"upload_url": "https://api.eu.assemblyai.com/v2/upload/u-1"})
+        if (request.get_method(), path) == ("POST", "/v2/transcript"):
+            return _Answer({"id": "t-1", "status": "queued"})
+        return _Answer(ANSWER)
+
+    def calls(self) -> list[tuple[str, str]]:
+        return [(method, url) for method, url, _headers, _body in self.requests]
+
+
+@pytest.fixture
+def assemblyai_service(monkeypatch, fake_pipeline):
+    service = FakeAssemblyAI()
+    monkeypatch.setenv("ASSEMBLYAI_API_KEY", KEY)
+    monkeypatch.setattr("urllib.request.urlopen", service)
+    monkeypatch.setitem(globals(), "RECOGNIZED", {"SPEAKER_A": "Mario Rossi", "SPEAKER_B": "ANONYMOUS_SPEAKER_B"})
+    return service
+
+
+def test_assemblyai_writes_the_words_and_recognition_names_its_speakers(tmp_path, fake_pipeline, assemblyai_service):
+    audio = tmp_path / "call.mp4"
+    audio.write_bytes(b"x")
+
+    summary = runner.run(str(audio), engine="assemblyai")
+
+    assert fake_pipeline == [("recognize", [SpeakerStretch("SPEAKER_A", 0.0, 2.0), SpeakerStretch("SPEAKER_B", 2.5, 4.0)])]
+    payload = json.loads(Path(summary["transcript_json"]).read_text(encoding="utf-8"))
+    assert [(turn["speaker"], turn["start_sec"], turn["end_sec"], turn["text"]) for turn in payload["turns"]] == [
+        ("Mario Rossi", 0.0, 2.0, "Buongiorno a tutti."),
+        ("Persona 1", 2.5, 4.0, "Ciao Mario."),
+        ("Voce non attribuita", 8.0, 9.0, "ecco"),
+    ]
+    assert (payload["engine"], summary["engine"]) == ("assemblyai", "assemblyai")
+
+
+def test_assemblyai_is_reached_on_its_european_endpoint_and_forgets_the_recording_once_answered(
+    tmp_path, assemblyai_service
+):
+    audio = tmp_path / "call.mp4"
+    audio.write_bytes(b"x")
+
+    runner.run(str(audio), engine="assemblyai")
+
+    assert assemblyai_service.calls() == [
+        ("POST", "https://api.eu.assemblyai.com/v2/upload"),
+        ("POST", "https://api.eu.assemblyai.com/v2/transcript"),
+        ("GET", "https://api.eu.assemblyai.com/v2/transcript/t-1"),
+        ("DELETE", "https://api.eu.assemblyai.com/v2/transcript/t-1"),
+    ]
+    assert assemblyai_service.requests[1][3]["audio_url"] == "https://api.eu.assemblyai.com/v2/upload/u-1"
+
+
+def test_assemblyai_forgets_the_recording_even_when_it_cannot_transcribe_it(tmp_path, monkeypatch, assemblyai_service):
+    monkeypatch.setitem(globals(), "ANSWER", {"id": "t-1", "status": "error", "error": "Audio too short"})
+    audio = tmp_path / "call.mp4"
+    audio.write_bytes(b"x")
+
+    summary = runner.run(str(audio), engine="assemblyai")
+
+    assert summary["status"] == "error"
+    assert assemblyai_service.calls()[-1] == ("DELETE", "https://api.eu.assemblyai.com/v2/transcript/t-1")
+
+
+def test_the_number_of_speakers_the_person_gives_reaches_assemblyai(tmp_path, assemblyai_service):
+    (tmp_path / "a.mp4").write_bytes(b"x")
+    (tmp_path / "b.mp4").write_bytes(b"x")
+
+    runner.run(str(tmp_path / "a.mp4"), speakers=3, engine="assemblyai")
+    runner.run(str(tmp_path / "b.mp4"), engine="assemblyai")
+
+    asked = [body for method, url, _headers, body in assemblyai_service.requests if url.endswith("/v2/transcript")]
+    assert asked == [
+        {
+            "audio_url": "https://api.eu.assemblyai.com/v2/upload/u-1",
+            "speech_models": ["universal-3-5-pro"],
+            "language_code": "it",
+            "speaker_labels": True,
+            "speakers_expected": 3,
+        },
+        {
+            "audio_url": "https://api.eu.assemblyai.com/v2/upload/u-1",
+            "speech_models": ["universal-3-5-pro"],
+            "language_code": "it",
+            "speaker_labels": True,
+        },
+    ]
+
+
+def test_without_a_key_assemblyai_stops_before_sending_anything_and_asks_for_it(
+    tmp_path, monkeypatch, capsys, fake_pipeline, assemblyai_service
+):
+    monkeypatch.delenv("ASSEMBLYAI_API_KEY")
+    audio = tmp_path / "call.mp4"
+    audio.write_bytes(b"x")
+
+    summary = runner.run(str(audio), engine="assemblyai")
+
+    assert summary["status"] == "assemblyai_key_missing"
+    assert summary["message"].startswith("Manca la chiave di AssemblyAI.")
+    assert "ASSEMBLYAI_API_KEY=" in summary["message"] and ".env" in summary["message"]
+    assert assemblyai_service.requests == [] and fake_pipeline == []
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["call.mp4"]
+    assert "Manca la chiave di AssemblyAI." in capsys.readouterr().err
+
+
+def test_the_person_is_told_before_the_sound_goes_to_assemblyai_and_hears_nothing_of_a_gpu(
+    tmp_path, capsys, assemblyai_service
+):
+    audio = tmp_path / "call.mp4"
+    audio.write_bytes(b"x")
+    before_upload: list[str] = []
+    assemblyai_service.on_upload = lambda: before_upload.append(capsys.readouterr().err)
+
+    summary = runner.run(str(audio), engine="assemblyai")
+
+    assert "Invio del suono della registrazione ad AssemblyAI..." in before_upload[0].splitlines()[-1]
+    everything = before_upload[0] + capsys.readouterr().err
+    assert "GPU" not in everything and "CPU" not in everything
+    payload = json.loads(Path(summary["transcript_json"]).read_text(encoding="utf-8"))
+    assert payload["warnings"] == summary["warnings"] == []
+    assert "ATTENZIONE" not in Path(summary["transcript_txt"]).read_text(encoding="utf-8")
+
+
+def test_the_transcript_names_the_engine_and_the_model_that_wrote_it(tmp_path, assemblyai_service):
+    audio = tmp_path / "call.mp4"
+    audio.write_bytes(b"x")
+
+    summary = runner.run(str(audio), engine="assemblyai")
+
+    payload = json.loads(Path(summary["transcript_json"]).read_text(encoding="utf-8"))
+    assert (payload["engine"], payload["model"]) == ("assemblyai", "universal-3-5-pro")
+    assert (summary["engine"], summary["model"]) == ("assemblyai", "universal-3-5-pro")
+    text = Path(summary["transcript_txt"]).read_text(encoding="utf-8")
+    assert text.splitlines()[2] == "Motore di trascrizione: AssemblyAI, modello universal-3-5-pro"
+
+
+def test_only_the_sound_of_a_video_is_uploaded_without_its_name_or_tags(tmp_path, monkeypatch, assemblyai_service):
+    video = tmp_path / "Riunione riservata.mp4"
+    subprocess.run(
+        ["ffmpeg", "-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=duration=1:size=64x64:rate=5",
+         "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-metadata", "title=Bilancio segreto",
+         "-metadata", "artist=Mario Rossi", "-shortest", str(video)],
+        check=True,
+    )
+    monkeypatch.setattr(diarization, "load_audio", whisperx.load_audio)
+
+    runner.run(str(video), engine="assemblyai")
+
+    method, _url, headers, sound = assemblyai_service.requests[0]
+    assert (method, headers["Content-type"]) == ("POST", "application/octet-stream")
+    assert not any("Riunione" in value or "riservata" in value for value in headers.values())
+    uploaded = tmp_path / "uploaded.bin"
+    uploaded.write_bytes(sound)
+    probed = json.loads(
+        subprocess.run(
+            ["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", str(uploaded)],
+            check=True, capture_output=True, text=True,
+        ).stdout
+    )
+    assert [(stream["codec_type"], stream["channels"]) for stream in probed["streams"]] == [("audio", 1)]
+    # The one tag left names the program that wrote the FLAC file, not anything of the recording.
+    assert probed["format"].get("tags", {}).keys() <= {"encoder"}
+    assert all("tags" not in stream for stream in probed["streams"])
+    assert b"Bilancio" not in sound and b"Mario" not in sound and b"Riunione" not in sound
+
+
+@pytest.mark.parametrize("refused", [False, True])
+def test_the_key_goes_only_to_assemblyai_and_the_working_files_go_when_the_run_ends(
+    tmp_path, monkeypatch, capsys, caplog, assemblyai_service, refused
+):
+    work = tmp_path / "lavoro"
+    work.mkdir()
+    monkeypatch.setattr(runner.tempfile, "tempdir", str(work))
+    if refused:
+        assemblyai_service.refuse = (401, {"error": "Authentication error, API token missing/invalid"})
+    audio = tmp_path / "call.mp4"
+    audio.write_bytes(b"x")
+
+    with caplog.at_level(logging.DEBUG):
+        summary = runner.run(str(audio), engine="assemblyai")
+
+    assert summary["status"] == ("error" if refused else "ok")
+    assert all(headers["Authorization"] == KEY for _method, _url, headers, _body in assemblyai_service.requests)
+    output = capsys.readouterr()
+    written = "".join(path.read_text(encoding="utf-8") for path in tmp_path.rglob("*-trascrizione.*"))
+    assert KEY not in output.out + output.err + caplog.text + json.dumps(summary) + written
+    assert list(work.iterdir()) == []
+
+
+def test_the_setting_chooses_the_engine_and_one_run_can_choose_another(
+    tmp_path, monkeypatch, fake_pipeline, assemblyai_service
+):
+    monkeypatch.setitem(config.config["transcription"], "engine", "assemblyai")
+    (tmp_path / "a.mp4").write_bytes(b"x")
+    (tmp_path / "b.mp4").write_bytes(b"x")
+
+    by_setting = runner.run(str(tmp_path / "a.mp4"))
+    monkeypatch.delenv("ASSEMBLYAI_API_KEY")
+    chosen = runner.run(str(tmp_path / "b.mp4"), engine="whisperx")
+
+    assert (by_setting["engine"], chosen["engine"], chosen["status"]) == ("assemblyai", "whisperx", "ok")
+    assert len(assemblyai_service.requests) == 4
+    assert [call[0] for call in fake_pipeline] == ["recognize", "whisperx", "recognize"]

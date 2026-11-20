@@ -16,15 +16,16 @@ def _last_json(stdout: str) -> dict[str, object]:
 def test_transcribe_passes_its_arguments_and_prints_the_summary(monkeypatch, capsys):
     calls = []
 
-    def fake_run(audio, *, speakers, out_dir):
-        calls.append((audio, speakers, out_dir))
+    def fake_run(audio, *, speakers, out_dir, engine):
+        calls.append((audio, speakers, out_dir, engine))
         return {"command": "transcribe", "status": "ok", "message": "Trascrizione completata in 1m 2s."}
 
     monkeypatch.setattr(runner, "run", fake_run)
 
     assert cli.main(["transcribe", "Registrazione.m4a", "--speakers", "3", "--out-dir", "/out"]) == 0
-    assert calls == [("Registrazione.m4a", 3, "/out")]
     assert _last_json(capsys.readouterr().out)["status"] == "ok"
+    assert cli.main(["transcribe", "Registrazione.m4a", "--engine", "whisperx"]) == 0
+    assert calls == [("Registrazione.m4a", 3, "/out", None), ("Registrazione.m4a", None, None, "whisperx")]
 
 
 @pytest.mark.parametrize(
@@ -32,6 +33,7 @@ def test_transcribe_passes_its_arguments_and_prints_the_summary(monkeypatch, cap
     [
         ["transcribe", "Registrazione.m4a", "--speakers", "0"],
         ["transcribe", "Registrazione.m4a", "--ask-names"],
+        ["transcribe", "Registrazione.m4a", "--engine", "whisper"],
         ["transcribe"],
         ["listen", "registrazione-trascrizione.json"],
         ["listen", "registrazione-trascrizione.json", "Persona 1", "--clip", "0"],

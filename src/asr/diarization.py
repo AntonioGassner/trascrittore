@@ -335,6 +335,7 @@ def transcribe_with_whisperx(
         "Separazione delle voci", run_diarization, audio, aligned_result, num_speakers=num_speakers
     )
     return EngineResult(
+        model=whisper_model_id,
         words=whisperx_words(diarized_result),
         stretches=[SpeakerStretch(str(row.speaker), float(row.start), float(row.end)) for row in diarize_df.itertuples()],
         warnings=_whisperx_warnings(transcription["repetition_loops"], unaligned_stretches(diarized_result)),

@@ -26,7 +26,7 @@ _BOOLEANS = {"true", "false", "yes", "no", "on", "off"}
 _SECTION_RE = re.compile(r"\[(?P<name>.+)\]")
 _DELIMITER_RE = re.compile(r"[=:]")
 # Settings whose value is one of a few words.
-_CHOICES = {("transcription", "engine"): ENGINES}
+_CHOICES = {("transcription", "engine"): tuple(ENGINES)}
 
 
 class SettingsError(RuntimeError):

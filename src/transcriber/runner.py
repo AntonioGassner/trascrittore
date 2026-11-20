@@ -19,9 +19,13 @@ from typing import Any, Callable, Iterator
 
 import soundfile as sf
 
+from src.asr import assemblyai
+from src.asr.engine import ENGINES
 from src.asr.utils.config import WhisperSettings, get_engine, get_speaker_settings, get_whisper_settings
 from src.asr.utils.output_format import build_transcript_turns, format_offset
+from src.settings import PROJECT_ROOT
 from src.transcriber.summary import (
+    ASSEMBLYAI_KEY_MISSING,
     FILE_NOT_FOUND,
     GPU_OUT_OF_MEMORY,
     OK,
@@ -114,7 +118,7 @@ def _device_lines(settings: WhisperSettings) -> list[str]:
 
 
 def _step(counter: Iterator[int], title: str, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
-    # WhisperX's three steps, then recognition.
+    # The engine's three steps, then recognition.
     _say(f"[{next(counter)}/4] {title}...")
     started = time.perf_counter()
     result = fn(*args, **kwargs)
@@ -182,6 +186,7 @@ def _summary(
         "duration_sec": payload["duration_sec"],
         "elapsed_sec": payload["elapsed_sec"],
         "engine": payload["engine"],
+        "model": payload["model"],
         "device": payload["device"],
         "compute_type": payload["compute_type"],
         "warnings": payload["warnings"],
@@ -192,16 +197,33 @@ def _summary(
     }
 
 
-def _transcribe(source: Path, *, speakers: int | None, out_dir: str | None) -> dict[str, Any]:
+def _assemblyai_key() -> str:
+    key = assemblyai.read_key()
+    if not key:
+        raise CommandError(
+            ASSEMBLYAI_KEY_MISSING,
+            f"Manca la chiave di AssemblyAI. Scrivila nel file {host_path(PROJECT_ROOT / '.env')}, "
+            f"nella riga {assemblyai.KEY_NAME}=, e riprova.",
+        )
+    return key
+
+
+def _transcribe(source: Path, *, speakers: int | None, out_dir: str | None, engine: str | None) -> dict[str, Any]:
     started = time.perf_counter()
+    engine = engine or get_engine()
+    # Without its key AssemblyAI cannot be used, and nothing else is: the run stops before it starts.
+    key = _assemblyai_key() if engine == "assemblyai" else None
     settings = get_whisper_settings()
-    engine = get_engine()
 
     _say(_RULE)
     _say("Trascrizione")
     _say(f"File: {source.name}")
-    for line in _device_lines(settings):
-        _say(line)
+    _say(f"Motore di trascrizione: {ENGINES[engine]}")
+    # The device matters to the person only when WhisperX writes the words on it.
+    whisperx_on_cpu = engine == "whisperx" and settings.fallback_reason
+    if engine == "whisperx":
+        for line in _device_lines(settings):
+            _say(line)
     _say(f"Persone che parlano: {speakers if speakers else 'rilevamento automatico'}")
     _say(_RULE)
 
@@ -224,7 +246,12 @@ def _transcribe(source: Path, *, speakers: int | None, out_dir: str | None) -> d
         _say(f"Durata: {format_offset(duration_sec)}")
 
         step = partial(_step, itertools.count(1))
-        result = diarization.transcribe_with_whisperx(work_copy, num_speakers=speakers, step=step)
+        if engine == "assemblyai":
+            result = assemblyai.transcribe_with_assemblyai(
+                work_copy, num_speakers=speakers, key=key, step=step
+            )
+        else:
+            result = diarization.transcribe_with_whisperx(work_copy, num_speakers=speakers, step=step)
         mapping, diagnostics = step("Riconoscimento delle voci", diarization.recognize_speakers, work_copy, result.stretches)
         turns = build_transcript_turns(result.words, work_copy, mapping)
 
@@ -239,8 +266,9 @@ def _transcribe(source: Path, *, speakers: int | None, out_dir: str | None) -> d
         duration_sec=duration_sec,
         device=settings.device,
         compute_type=settings.compute_type,
-        fallback_reason=settings.fallback_reason,
+        fallback_reason=settings.fallback_reason if whisperx_on_cpu else None,
         engine=engine,
+        model=result.model,
         engine_warnings=result.warnings,
         elapsed_sec=elapsed_sec,
         turns=turns,
@@ -275,18 +303,20 @@ def _transcribe(source: Path, *, speakers: int | None, out_dir: str | None) -> d
         _say("La registrazione è già nella cartella.")
     else:
         _say("La registrazione è rimasta dov'era.")
-    if settings.fallback_reason:
+    if whisperx_on_cpu:
         for line in _cpu_alert(settings):
             _say(line)
     _say(_RULE)
     return _summary(payload, txt_path, json_path, moved=moved, move_problem=move_problem)
 
 
-def _transcribe_or_explain(source: Path, *, speakers: int | None, out_dir: str | None) -> dict[str, Any]:
+def _transcribe_or_explain(
+    source: Path, *, speakers: int | None, out_dir: str | None, engine: str | None
+) -> dict[str, Any]:
     if not source.is_file():
         raise CommandError(FILE_NOT_FOUND, f"File non trovato: {host_path(source)}")
     try:
-        return _transcribe(source, speakers=speakers, out_dir=out_dir)
+        return _transcribe(source, speakers=speakers, out_dir=out_dir, engine=engine)
     except Exception as exc:
         if not _is_out_of_memory(exc):
             raise
@@ -298,12 +328,16 @@ def _transcribe_or_explain(source: Path, *, speakers: int | None, out_dir: str |
         ) from exc
 
 
-def run(recording_path: str, *, speakers: int | None = None, out_dir: str | None = None) -> dict[str, Any]:
+def run(
+    recording_path: str, *, speakers: int | None = None, out_dir: str | None = None, engine: str | None = None
+) -> dict[str, Any]:
     """
     Transcribe one recording end to end; return the result summary.
+
+    `engine` chooses the transcription engine for this recording; without it, the setting chooses.
     """
     return guarded(
         COMMAND,
-        lambda: _transcribe_or_explain(Path(recording_path), speakers=speakers, out_dir=out_dir),
+        lambda: _transcribe_or_explain(Path(recording_path), speakers=speakers, out_dir=out_dir, engine=engine),
         failed="La trascrizione non è riuscita",
     )

@@ -26,6 +26,8 @@ INVALID_SETTINGS = "invalid_settings"
 FILE_NOT_FOUND = "file_not_found"
 UNREADABLE_RECORDING = "unreadable_recording"
 GPU_OUT_OF_MEMORY = "gpu_out_of_memory"
+# AssemblyAI writes the words, and the person has not given its key: nothing was sent.
+ASSEMBLYAI_KEY_MISSING = "assemblyai_key_missing"
 INTERRUPTED = "interrupted"
 FAILED = "error"
 # Naming stopped before saving anything: the person must say whether they meant someone already in the library.

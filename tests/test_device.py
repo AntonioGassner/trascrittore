@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 import pytest
 
 from src.asr.utils.device import limit_batch_size, resolve_device
@@ -105,3 +107,20 @@ def test_explicit_cuda_without_gpu_fails():
 def test_unknown_device_is_rejected():
     with pytest.raises(RuntimeError, match="auto, cpu or cuda"):
         resolve_device("gpu", "float16", cuda_available=True)
+
+
+def test_falling_back_to_the_cpu_warns_nobody_by_itself(monkeypatch, caplog):
+    from src.asr.utils import config as config_module
+
+    config_module._device_choice.cache_clear()
+    monkeypatch.setattr(config_module, "probe_cuda", lambda: (False, "Found no NVIDIA driver on your system."))
+    monkeypatch.setitem(config_module.config["whisper"], "device", "auto")
+    try:
+        with caplog.at_level(logging.DEBUG):
+            choice = config_module._device_choice()
+    finally:
+        config_module._device_choice.cache_clear()
+
+    # Only WhisperX's transcription tells the person, since only it is slow on the CPU.
+    assert choice.device == "cpu"
+    assert [record for record in caplog.records if record.levelno >= logging.WARNING] == []

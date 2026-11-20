@@ -107,7 +107,7 @@ class LibrarySettings:
 @lru_cache(maxsize=1)
 def _device_choice() -> DeviceChoice:
     """
-    Decide the compute device once per process, warning when `auto` falls back to CPU.
+    Decide the compute device once per process.
     """
     requested = config["whisper"]["device"].strip()
     require_gpu = os.getenv("TRANSCRIBER_REQUIRE_GPU") == "1"
@@ -134,9 +134,10 @@ def _device_choice() -> DeviceChoice:
     if require_gpu and choice.device == "cpu":
         raise RuntimeError(f"La GPU NVIDIA non funziona: {choice.fallback_reason}")
     if choice.fallback_reason:
-        from src.utils.logging_setup import log_warning
+        from src.utils.logging_setup import get_logger
 
-        log_warning(
+        # Not a warning: the transcriber tells the person when WhisperX, the step slow on a CPU, runs on it.
+        get_logger().debug(
             "Running on CPU instead of GPU (compute_type=%s): %s",
             choice.compute_type,
             choice.fallback_reason,
