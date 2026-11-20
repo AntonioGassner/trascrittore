@@ -1,5 +1,12 @@
 # Transcription stays on the PC
 
+Replaced in part on 2026-11-20 by
+[ADR 0012](0012-the-sound-of-a-recording-may-go-to-assemblyai.md): with
+AssemblyAI, the default transcription engine, the sound of a recording leaves
+the PC to have its words written. With WhisperX nothing leaves it, and
+recognition, the voice library, voiceprints, naming and the transcript stay on
+the PC with either engine.
+
 The transcriber processes each recording on the PC where it runs, sends nothing
 it reads or produces off that PC, and needs no network connection to transcribe.
 Recordings carry the voices of the people in them together with what they

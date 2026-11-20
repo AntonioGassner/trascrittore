@@ -26,9 +26,9 @@ get a command line and a skill instead of an MCP server is in
 - [Agents](../../../product/transcriber-promise.md#agents) — the agents the
   promise names can all run commands. The choice of a command line over an MCP
   server rests on this.
-- [Processing stays on the PC](../../../product/transcriber-promise.md#processing-stays-on-the-pc)
+- [What leaves the PC](../../../product/transcriber-promise.md#what-leaves-the-pc)
   — no component added here sends anything off the PC or needs a network
-  connection.
+  connection; only the transcription engine may.
 - [What an update must not break](../../../product/transcriber-promise.md#what-an-update-must-not-break)
   — the fields of the transcript JSON are not in that baseline, so the
   guarantee below covers only what this feature adds. Where transcripts go is

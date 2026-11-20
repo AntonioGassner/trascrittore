@@ -21,7 +21,7 @@ Correcting misheard words, which uses the frames, stays in
 - [Parity between people and agents](../../../product/transcriber-promise.md#parity-between-people-and-agents)
   — choosing frames and titling the folder need an agent's judgment, which the
   rule lets exist for agents only, so a person's path does neither.
-- [Processing stays on the PC](../../../product/transcriber-promise.md#processing-stays-on-the-pc)
+- [What leaves the PC](../../../product/transcriber-promise.md#what-leaves-the-pc)
   — the transcriber has no language model and calls none off the PC, so it
   cannot judge which moments matter. That judgment is why only an agent takes
   frames.

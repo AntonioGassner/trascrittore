@@ -16,6 +16,12 @@ The text the transcriber produces from one recording: what was said, when it
 was said, measured from the start of the recording, and who said it.  
 _Avoid_: minutes
 
+**Transcription engine**  
+What writes the words of a transcript from a recording's sound: AssemblyAI,
+an external service, or WhisperX, on the PC. Who said the words comes from
+recognition and naming, whichever engine wrote them.  
+_Avoid_: ASR, backend
+
 **Segment**  
 One sentence of a turn in the transcript, unattributed speech included, or the
 part of it before or after a pause of a second or more, with the time it

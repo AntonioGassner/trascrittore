@@ -224,7 +224,7 @@ were amended on 2026-09-25 to declare them, with where each lives and how long
 it stays.
 
 No Security control is added. Every new class stays on the PC, as
-[Processing stays on the PC](../../../product/transcriber-promise.md#processing-stays-on-the-pc)
-requires, and each class's lifetime is set in that table, as it is for
+[What leaves the PC](../../../product/transcriber-promise.md#what-leaves-the-pc)
+requires with either transcription engine, and each class's lifetime is set in that table, as it is for
 voiceprints and working files. Where the person's own files go afterwards is
 theirs to decide, by [No use policy](../../../product/transcriber-promise.md#no-use-policy).

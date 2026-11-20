@@ -26,16 +26,33 @@ users do with it. What that leaves to them is under
 [No use policy](#no-use-policy).
 
 Without it, someone who needs a written record of a recording has to listen to
-it again and write it down, or send the recording, with the voices of the
-people in it, to an external service.
+it again and write it down.
 
-### Processing stays on the PC
+### What leaves the PC
 
-The transcriber processes a recording entirely on the PC where it runs. It
-sends nothing it reads or produces anywhere, and it needs no network connection
-to transcribe. Files that a person moves on their own initiative, for example
-to a shared drive or by email, are outside this promise. The reasons and the
-rejected alternatives are in
+The words of a transcript are written by one of two transcription engines.
+
+- **AssemblyAI**, the default, is an external service. With it, the
+  transcriber sends the sound of the recording, and nothing else, to
+  AssemblyAI's European endpoint, and deletes it there as soon as it has the
+  words back. It never sends the picture of a video.
+- **WhisperX** writes the words on the PC. With it, the transcriber sends
+  nothing it reads or produces anywhere, and needs no network connection to
+  transcribe.
+
+A person keeps a recording on the PC by choosing WhisperX, for that recording
+or in their settings. Without an AssemblyAI key the transcriber stops and asks
+for one; it never switches to WhisperX by itself.
+
+With either engine, recognition, the voice library, voiceprints, naming and
+the transcript stay on the PC. Files that a person moves on their own
+initiative, for example to a shared drive or by email, are outside this
+promise. Where the sound goes at AssemblyAI, how long it stays there and what
+AssemblyAI may do with it are in
+[Personal data and external obligations](personal-data-and-obligations.md#the-sound-sent-to-assemblyai).
+The reasons and the rejected alternatives are in
+[ADR 0012](../adr/0012-the-sound-of-a-recording-may-go-to-assemblyai.md),
+which replaces in part
 [ADR 0001](../adr/0001-transcription-stays-on-the-pc.md).
 
 ## Users
@@ -79,6 +96,8 @@ no script of the person exposes. The reasons are in
   that uses the transcriber runs on Windows itself rather than inside WSL.
 - The rights to install software on that PC, since the transcriber currently
   needs Docker Desktop, and about 30 GB of free disk space.
+- To transcribe with AssemblyAI, an internet connection and the AssemblyAI key
+  in a `.env` file on the PC. With WhisperX, neither.
 - Optionally an NVIDIA GPU. Without one, transcription still works, only much
   more slowly.
 - The ability to read Italian, the language the transcriber and its guide use.
@@ -102,6 +121,11 @@ no script of the person exposes. The reasons are in
   recognize them.
 
 Neither group acts on the transcriber.
+
+### Who receives the sound
+
+- **AssemblyAI** receives the sound of each recording transcribed with it, as
+  [What leaves the PC](#what-leaves-the-pc) states, and writes its words.
 
 ### One voice library per PC
 
@@ -131,9 +155,10 @@ details links to it.
 
 - **Transcribe a recording.** Given one recording in a common audio or video
   format, the transcriber writes a transcript in Italian, a text to read and a
-  JSON file for programs, in a folder of its own next to the recording, and
-  moves the recording into it. Each turn carries the time from the start of the
-  recording and who spoke.
+  JSON file for programs, with AssemblyAI as the transcription engine unless
+  the person chose WhisperX. It writes it in a folder of its own next to the
+  recording, and moves the recording into it. Each turn carries the time from
+  the start of the recording and who spoke.
 - **Tell speakers apart.** It separates the voices by itself; the person can
   state the exact number of speakers to help it.
 - **Recognize known voices.** Speakers who are in the PC's voice library appear
@@ -154,12 +179,12 @@ details links to it.
   names the person confirms, as
   [Transcribing through an agent](../features/agent-cli/product/transcribing-through-an-agent.md)
   details.
-- **Work with or without a GPU.** On a supported NVIDIA GPU, transcription,
-  alignment, speaker separation and recognition use that GPU. The transcriber
-  does not present a mixed GPU/CPU run as the solution for such a PC. A PC
-  without an NVIDIA GPU can still transcribe on its CPU, with a warning about
-  the slower processing. It says which device was used on screen and in the
-  transcript.
+- **Work with or without a GPU.** On a supported NVIDIA GPU, the steps that
+  run on the PC, transcription with WhisperX included, use that GPU. The
+  transcriber does not present a mixed GPU/CPU run as the solution for such a
+  PC. A PC without an NVIDIA GPU can still transcribe on its CPU, with a
+  warning about the slower processing. It says which device was used on screen
+  and in the transcript.
 - **Explain what went wrong.** Ordinary problems, such as an unreadable
   recording, Docker not running, the transcriber not installed or GPU memory
   running out, end with a plain message saying what to do.
@@ -180,8 +205,10 @@ details links to it.
   what the transcriber promises.
 - **Operating systems other than Windows**, as
   [What users are assumed to have](#what-users-are-assumed-to-have) states.
-- **Processing off the PC**, on a server or through an external service, as
-  [ADR 0001](../adr/0001-transcription-stays-on-the-pc.md) records.
+- **Processing off the PC beyond writing the words.** Only the transcription
+  engine may work off the PC, and only on the sound: recognition, naming and
+  everything else run on the PC, as [What leaves the PC](#what-leaves-the-pc)
+  states.
 - **Live transcription.** The transcriber works on recordings that already
   exist, not on speech as it happens.
 - **Work on the text.** Minutes, summaries, action items and the correction of
@@ -249,8 +276,11 @@ such as voiceprints.
 
 Each check can be made from outside, without reading the code.
 
-- **Nothing leaves the PC.** With the PC disconnected from the internet, a
-  transcription succeeds and gives the same transcript as when it is connected.
+- **Only the sound leaves the PC, and only with AssemblyAI.** With WhisperX
+  and the PC disconnected from the internet, a transcription succeeds and gives
+  the same transcript as when it is connected. With AssemblyAI, once a
+  transcription ends, the account's list of transcripts on AssemblyAI shows
+  that transcript as deleted.
 - **No wrong names.** On recordings whose speakers the person knows, the list
   of who spoke after each transcription, which
   [Naming a speaker grows the voice library](../features/voice-library-growth/product/naming-grows-the-library.md#rules)
