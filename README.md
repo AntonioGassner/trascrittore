@@ -130,7 +130,19 @@ next to the recording named after its slug: no accents, lowercase, each run of
 other characters one hyphen. Once both files are written, the recording moves
 into it as `<slug>.<ext>`, and the JSON is rewritten with its new place; a
 recording already in its transcript's folder is transcribed there again. With
-`--out-dir` the folder goes there and the recording stays where it is. The
+`--out-dir` the folder goes there and the recording stays where it is.
+
+`--engine both`, a choice for one run and never a value of the setting, writes
+two transcripts of the recording in its folder, for a person to read side by
+side: AssemblyAI's as `<slug>-trascrizione.txt/.json`, the usual name, and
+WhisperX's as `<slug>-whisperx-trascrizione.txt/.json`. The recording is
+decoded once and moved once, and each engine's speakers go through recognition
+on their own, in eight steps. The result summary gives the run's fields at the
+top and each engine's in `transcripts`, in the same order: its `status`, and
+either its transcript's fields or, when that engine failed, a `message` that
+says why. One engine failing leaves the other's transcript; both failing ends
+with status `error` and writes nothing. Without the AssemblyAI key the run
+stops before either engine starts. The
 installer reads each NVIDIA
 GPU's compute capability with `nvidia-smi`, accepts 7.0–12.x, and tests the
 CUDA 12.8 image's PyTorch and CTranslate2 kernels before activation.

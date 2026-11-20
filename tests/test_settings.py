@@ -68,6 +68,8 @@ def test_a_byte_order_mark_is_ignored(tmp_path):
         ("[whisper]\nbatch_size\n", "trascrittore.ini, riga 2: scrivi l'impostazione nella forma nome = valore."),
         ("[whisper]\nbatch_size = 4\nbatch_size = 2\n", "trascrittore.ini, riga 3: batch_size compare due volte"),
         ("[transcription]\n; Il motore.\nengine = assembly\n", "trascrittore.ini, riga 3: engine deve essere assemblyai oppure whisperx."),
+        # Both engines are a choice for one run, never the setting.
+        ("[transcription]\nengine = both\n", "trascrittore.ini, riga 2: engine deve essere assemblyai oppure whisperx."),
     ],
 )
 def test_a_line_the_transcriber_does_not_understand_is_named(tmp_path, text, expected):

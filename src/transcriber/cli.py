@@ -11,7 +11,7 @@ import argparse
 import sys
 from typing import Any
 
-from src.asr.engine import ENGINES
+from src.asr.engine import BOTH, ENGINES
 from src.settings import SettingsError
 from src.transcriber.summary import INVALID_ARGUMENTS, INVALID_SETTINGS, emit, failure, say
 
@@ -58,9 +58,12 @@ def _parser() -> _Parser:
     )
     transcribe.add_argument(
         "--engine",
-        choices=ENGINES,
+        choices=[*ENGINES, BOTH],
         default=None,
-        help="chi scrive le parole di questa registrazione (default: engine in trascrittore.ini, di solito assemblyai)",
+        help=(
+            "chi scrive le parole di questa registrazione (default: engine in trascrittore.ini, di solito assemblyai); "
+            "both scrive una trascrizione con ognuno, da leggere affiancate"
+        ),
     )
 
     name = commands.add_parser(

@@ -13,6 +13,8 @@ from typing import NamedTuple
 
 # The values of the engine setting, with the name the person reads.
 ENGINES = {"assemblyai": "AssemblyAI", "whisperx": "WhisperX"}
+# A choice for one run, not a value of the setting: every engine writes its own transcript of the recording.
+BOTH = "both"
 # The speaker of words nobody could be given.
 UNATTRIBUTED = "UNATTRIBUTED"
 

@@ -959,3 +959,206 @@ def test_the_setting_chooses_the_engine_and_one_run_can_choose_another(
     assert (by_setting["engine"], chosen["engine"], chosen["status"]) == ("assemblyai", "whisperx", "ok")
     assert len(assemblyai_service.requests) == 4
     assert [call[0] for call in fake_pipeline] == ["recognize", "whisperx", "recognize"]
+
+
+@pytest.fixture
+def both_engines(monkeypatch, assemblyai_service):
+    """
+    Both engines faked: AssemblyAI answers ANSWER, WhisperX gives WORDS, and recognition knows the speakers of both.
+    """
+    monkeypatch.setitem(
+        globals(),
+        "RECOGNIZED",
+        {**RECOGNIZED, "SPEAKER_00": "Mario Rossi", "SPEAKER_03": "ANONYMOUS_SPEAKER_03", "SPEAKER_01": "ANONYMOUS_SPEAKER_01"},
+    )
+    return assemblyai_service
+
+
+def _transcript(path: Path) -> tuple[dict[str, object], str]:
+    return json.loads(path.with_suffix(".json").read_text(encoding="utf-8")), path.with_suffix(".txt").read_text(encoding="utf-8")
+
+
+def test_both_engines_leave_their_transcripts_side_by_side_in_the_recordings_folder(
+    tmp_path, monkeypatch, fake_pipeline, both_engines
+):
+    decoded: list[str] = []
+    monkeypatch.setattr(diarization, "load_audio", lambda path: decoded.append(path) or np.zeros(16000 * 95, dtype=np.float32))
+    audio = tmp_path / "call.mp4"
+    audio.write_bytes(b"x")
+
+    summary = runner.run(str(audio), engine="both")
+
+    assert summary["status"] == "ok"
+    assert decoded == [str(audio)]
+    folder = tmp_path / "call"
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["call"]
+    assert sorted(path.name for path in folder.iterdir()) == [
+        "call-trascrizione.json",
+        "call-trascrizione.txt",
+        "call-whisperx-trascrizione.json",
+        "call-whisperx-trascrizione.txt",
+        "call.mp4",
+    ]
+    assert fake_pipeline == [
+        ("recognize", [SpeakerStretch("SPEAKER_A", 0.0, 2.0), SpeakerStretch("SPEAKER_B", 2.5, 4.0)]),
+        ("whisperx", ".wav", None),
+        ("recognize", STRETCHES),
+    ]
+    assemblyai, assemblyai_text = _transcript(folder / "call-trascrizione.txt")
+    assert (assemblyai["engine"], assemblyai["model"], assemblyai["recording"]) == (
+        "assemblyai", "universal-3-5-pro", str(folder / "call.mp4")
+    )
+    assert [(turn["speaker"], turn["text"]) for turn in assemblyai["turns"]] == [
+        ("Mario Rossi", "Buongiorno a tutti."),
+        ("Persona 1", "Ciao Mario."),
+        ("Voce non attribuita", "ecco"),
+    ]
+    assert assemblyai_text.splitlines()[2] == "Motore di trascrizione: AssemblyAI, modello universal-3-5-pro"
+    whisperx_, whisperx_text = _transcript(folder / "call-whisperx-trascrizione.txt")
+    assert (whisperx_["engine"], whisperx_["model"], whisperx_["recording"]) == (
+        "whisperx", "large-v3", str(folder / "call.mp4")
+    )
+    assert [(turn["speaker"], turn["text"]) for turn in whisperx_["turns"]] == [
+        ("Mario Rossi", "buongiorno a tutti partiamo dal budget"),
+        ("Persona 1", "io direi di rimandare"),
+        ("Mario Rossi", "va bene"),
+        ("Persona 2", "sono d'accordo con la proposta di rimandare tutto"),
+    ]
+    assert whisperx_text.splitlines()[2] == "Motore di trascrizione: WhisperX, modello large-v3"
+    # Only WhisperX ran on the CPU.
+    assert assemblyai["warnings"] == [] and whisperx_["warnings"][0].startswith("Elaborata su CPU")
+
+
+def test_the_summary_and_the_closing_lines_give_both_transcripts(tmp_path, capsys, both_engines):
+    audio = tmp_path / "call.mp4"
+    audio.write_bytes(b"x")
+
+    summary = runner.run(str(audio), engine="both")
+
+    folder = tmp_path / "call"
+    assert (summary["status"], summary["folder"], summary["recording"], summary["recording_moved"]) == (
+        "ok", str(folder), str(folder / "call.mp4"), True
+    )
+    assert [
+        (transcript["engine"], transcript["status"], transcript["model"], transcript["transcript_txt"], transcript["transcript_json"])
+        for transcript in summary["transcripts"]
+    ] == [
+        ("assemblyai", "ok", "universal-3-5-pro", str(folder / "call-trascrizione.txt"), str(folder / "call-trascrizione.json")),
+        ("whisperx", "ok", "large-v3", str(folder / "call-whisperx-trascrizione.txt"), str(folder / "call-whisperx-trascrizione.json")),
+    ]
+    assert summary["transcripts"][0]["speakers"] == [
+        {"label": "Mario Rossi", "recognized": True, "speech_sec": 2.0},
+        {"label": "Persona 1", "recognized": False, "speech_sec": 1.5},
+        {"label": "Voce non attribuita", "recognized": False, "speech_sec": 1.0},
+    ]
+    assert summary["transcripts"][1]["warnings"][0].startswith("Elaborata su CPU")
+    opening, _, rest = summary["message"].partition("s. ")
+    assert opening.startswith("Trascrizione completata in ")
+    assert rest == (
+        "Nella trascrizione di AssemblyAI, chi ha parlato: Mario Rossi (<1 min), Persona 1 (<1 min). Senza nome: Persona 1."
+        " Nella trascrizione di WhisperX, chi ha parlato: Mario Rossi (1 min), Persona 1 (<1 min), Persona 2 (<1 min)."
+        " Senza nome: Persona 1, Persona 2."
+    )
+    lines = capsys.readouterr().err.splitlines()
+    first = lines.index("Chi ha parlato, nella trascrizione di AssemblyAI:")
+    assert lines[first : first + 12] == [
+        "Chi ha parlato, nella trascrizione di AssemblyAI:",
+        "  - Mario Rossi: <1 min",
+        "  - Persona 1: <1 min",
+        "Chi ha parlato, nella trascrizione di WhisperX:",
+        "  - Mario Rossi: 1 min",
+        "  - Persona 1: <1 min",
+        "  - Persona 2: <1 min",
+        "Se un nome è sbagliato, trascina il file .json su Trascrivi.bat e correggilo.",
+        f"Nella cartella {folder} trovi le trascrizioni:",
+        "  - di AssemblyAI, 'call-trascrizione.txt' e 'call-trascrizione.json';",
+        "  - di WhisperX, 'call-whisperx-trascrizione.txt' e 'call-whisperx-trascrizione.json'.",
+        "Ho spostato lì anche la registrazione, come 'call.mp4'.",
+    ]
+
+
+def test_when_assemblyai_fails_whisperxs_transcript_is_still_written_and_the_summary_says_why(
+    tmp_path, monkeypatch, capsys, both_engines
+):
+    monkeypatch.setitem(globals(), "ANSWER", {"id": "t-1", "status": "error", "error": "Audio too short"})
+    audio = tmp_path / "call.mp4"
+    audio.write_bytes(b"x")
+
+    summary = runner.run(str(audio), engine="both")
+
+    folder = tmp_path / "call"
+    assert sorted(path.name for path in folder.iterdir()) == [
+        "call-whisperx-trascrizione.json",
+        "call-whisperx-trascrizione.txt",
+        "call.mp4",
+    ]
+    failed = "La trascrizione con AssemblyAI non è riuscita (TranscriptionFailed: AssemblyAI failed the transcription: Audio too short)."
+    assert (summary["status"], summary["recording_moved"]) == ("ok", True)
+    assert summary["transcripts"][0] == {"engine": "assemblyai", "status": "error", "message": failed}
+    assert (summary["transcripts"][1]["engine"], summary["transcripts"][1]["status"]) == ("whisperx", "ok")
+    assert summary["transcripts"][1]["transcript_json"] == str(folder / "call-whisperx-trascrizione.json")
+    assert failed in summary["message"]
+    lines = capsys.readouterr().err.splitlines()
+    assert failed in lines
+    first = lines.index(f"Nella cartella {folder} trovi le trascrizioni:")
+    assert lines[first + 1] == "  - di WhisperX, 'call-whisperx-trascrizione.txt' e 'call-whisperx-trascrizione.json'."
+
+
+def test_when_both_engines_fail_nothing_is_written_and_the_summary_says_why_each_failed(
+    tmp_path, monkeypatch, both_engines
+):
+    monkeypatch.setitem(globals(), "ANSWER", {"id": "t-1", "status": "error", "error": "Audio too short"})
+
+    def broken(_path: str, **_options: object) -> None:
+        raise RuntimeError("alignment model missing")
+
+    monkeypatch.setattr(diarization, "transcribe_with_whisperx", broken)
+    audio = tmp_path / "call.mp4"
+    audio.write_bytes(b"x")
+
+    summary = runner.run(str(audio), engine="both")
+
+    assert summary["status"] == "error"
+    assert summary["message"] == (
+        "La trascrizione con AssemblyAI non è riuscita (TranscriptionFailed: AssemblyAI failed the transcription: "
+        "Audio too short). La trascrizione con WhisperX non è riuscita (RuntimeError: alignment model missing)."
+    )
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["call.mp4"]
+
+
+def test_transcribing_again_in_its_folder_replaces_both_transcripts(tmp_path, monkeypatch, both_engines):
+    audio = tmp_path / "call.mp4"
+    audio.write_bytes(b"x")
+    runner.run(str(audio), engine="both")
+    monkeypatch.setitem(globals(), "WORDS", _said("SPEAKER_00", 0.0, 1.0, "di nuovo"))
+    monkeypatch.setitem(globals(), "ANSWER", {**ANSWER, "words": [{"text": "ancora", "start": 0, "end": 900, "speaker": "A"}]})
+    folder = tmp_path / "call"
+
+    summary = runner.run(str(folder / "call.mp4"), engine="both")
+
+    assert summary["status"] == "ok"
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["call"]
+    assert sorted(path.name for path in folder.iterdir()) == [
+        "call-trascrizione.json",
+        "call-trascrizione.txt",
+        "call-whisperx-trascrizione.json",
+        "call-whisperx-trascrizione.txt",
+        "call.mp4",
+    ]
+    assemblyai, assemblyai_text = _transcript(folder / "call-trascrizione.txt")
+    whisperx_, whisperx_text = _transcript(folder / "call-whisperx-trascrizione.txt")
+    assert [turn["text"] for turn in assemblyai["turns"]] == ["ancora"]
+    assert [turn["text"] for turn in whisperx_["turns"]] == ["di nuovo"]
+    assert "ancora" in assemblyai_text and "di nuovo" in whisperx_text
+
+
+def test_without_a_key_both_engines_stop_before_either_starts(tmp_path, monkeypatch, fake_pipeline, both_engines):
+    monkeypatch.delenv("ASSEMBLYAI_API_KEY")
+    audio = tmp_path / "call.mp4"
+    audio.write_bytes(b"x")
+
+    summary = runner.run(str(audio), engine="both")
+
+    assert summary["status"] == "assemblyai_key_missing"
+    assert both_engines.requests == [] and fake_pipeline == []
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["call.mp4"]

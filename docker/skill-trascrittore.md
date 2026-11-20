@@ -41,6 +41,15 @@ trascrittore transcribe "<recording>" [--speakers N] [--out-dir "<folder>"]
   the recording as `2026-10-29-14-30-12.mkv`. With `--out-dir` the folder goes there and the
   recording stays where it is. Transcribing a recording that is already in its folder writes there
   again.
+- `--engine both`, only when the person asks to compare the transcription engines, transcribes the
+  recording with AssemblyAI and with WhisperX, for the person to read the two transcripts side by
+  side. The sound of the recording goes to AssemblyAI: during the trial, use only a recording the
+  person named as not sensitive, and never pick one yourself. Both transcripts go in the
+  recording's folder: AssemblyAI's has the usual name, `<name>-trascrizione.txt` and `.json`, and
+  WhisperX's has the engine in it, `<name>-whisperx-trascrizione.txt` and `.json`. The summary
+  then lists them in `transcripts`, one entry per engine with its `engine` and `status`: with
+  `ok`, the fields below; with `error`, a `message` that says why that engine failed, which you
+  relay. Name the voices and correct misheard words on AssemblyAI's transcript.
 
 On success the summary gives `folder`, `recording` (where the recording is now), `recording_moved`,
 `transcript_txt`, `transcript_json`, `duration_sec`, `elapsed_sec`, `engine` (the transcription engine

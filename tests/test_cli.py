@@ -25,7 +25,12 @@ def test_transcribe_passes_its_arguments_and_prints_the_summary(monkeypatch, cap
     assert cli.main(["transcribe", "Registrazione.m4a", "--speakers", "3", "--out-dir", "/out"]) == 0
     assert _last_json(capsys.readouterr().out)["status"] == "ok"
     assert cli.main(["transcribe", "Registrazione.m4a", "--engine", "whisperx"]) == 0
-    assert calls == [("Registrazione.m4a", 3, "/out", None), ("Registrazione.m4a", None, None, "whisperx")]
+    assert cli.main(["transcribe", "Registrazione.m4a", "--engine", "both"]) == 0
+    assert calls == [
+        ("Registrazione.m4a", 3, "/out", None),
+        ("Registrazione.m4a", None, None, "whisperx"),
+        ("Registrazione.m4a", None, None, "both"),
+    ]
 
 
 @pytest.mark.parametrize(

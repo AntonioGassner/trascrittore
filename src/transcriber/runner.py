@@ -1,6 +1,7 @@
 """
 Transcribe one recording into a folder of its own, "<name>/<name>-trascrizione.txt/.json", and move the
 recording into it as "<name>/<name>.<ext>", where <name> is the recording's name written without spaces.
+With both engines, WhisperX's transcript beside AssemblyAI's is "<name>/<name>-whisperx-trascrizione.txt/.json".
 
 Nothing here asks a question: naming speakers is a separate command, which Trascrivi.bat
 calls after asking the person, and an agent calls with names the person confirmed.
@@ -20,12 +21,13 @@ from typing import Any, Callable, Iterator
 import soundfile as sf
 
 from src.asr import assemblyai
-from src.asr.engine import ENGINES
+from src.asr.engine import BOTH, ENGINES
 from src.asr.utils.config import WhisperSettings, get_engine, get_speaker_settings, get_whisper_settings
 from src.asr.utils.output_format import build_transcript_turns, format_offset
 from src.settings import PROJECT_ROOT
 from src.transcriber.summary import (
     ASSEMBLYAI_KEY_MISSING,
+    FAILED,
     FILE_NOT_FOUND,
     GPU_OUT_OF_MEMORY,
     OK,
@@ -117,9 +119,8 @@ def _device_lines(settings: WhisperSettings) -> list[str]:
     return [f"Dispositivo: CPU ({settings.compute_type})"]
 
 
-def _step(counter: Iterator[int], title: str, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
-    # The engine's three steps, then recognition.
-    _say(f"[{next(counter)}/4] {title}...")
+def _step(counter: Iterator[int], total: int, title: str, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+    _say(f"[{next(counter)}/{total}] {title}...")
     started = time.perf_counter()
     result = fn(*args, **kwargs)
     _say(f"      fatto in {format_duration(time.perf_counter() - started)}")
@@ -164,29 +165,28 @@ def _who_spoke(payload: dict[str, Any]) -> list[tuple[str, str]]:
     return [(speaker["label"], format_minutes(speaker["speech_sec"])) for speaker in speakers]
 
 
-def _summary(
-    payload: dict[str, Any], txt_path: Path, json_path: Path, *, moved: bool, move_problem: str | None
-) -> dict[str, Any]:
+def _of(payload: dict[str, Any], side_by_side: bool) -> str:
+    """With both engines, the words that say which transcript a line is about: ", nella trascrizione di WhisperX"."""
+    return f", nella trascrizione di {ENGINES[payload['engine']]}" if side_by_side else ""
+
+
+def _who_sentence(payload: dict[str, Any], side_by_side: bool) -> str:
     anonymous = [speaker["label"] for speaker in payload["speakers"] if is_anonymous(speaker["label"])]
     who = ", ".join(f"{label} ({minutes})" for label, minutes in _who_spoke(payload)) or "nessuno"
-    message = f"Trascrizione completata in {format_duration(payload['elapsed_sec'])}. Chi ha parlato: {who}."
+    opening = f"Nella trascrizione di {ENGINES[payload['engine']]}, chi ha parlato" if side_by_side else "Chi ha parlato"
+    sentence = f"{opening}: {who}."
     if anonymous:
-        message += f" Senza nome: {', '.join(anonymous)}."
-    if move_problem:
-        message += f" {_stayed(move_problem)}"
+        sentence += f" Senza nome: {', '.join(anonymous)}."
+    return sentence
+
+
+def _transcript_summary(payload: dict[str, Any], txt_path: Path, json_path: Path) -> dict[str, Any]:
     return {
-        "command": COMMAND,
+        "engine": payload["engine"],
         "status": OK,
-        "message": message,
-        "folder": host_path(txt_path.parent),
-        "recording": payload["recording"],
-        "recording_moved": moved,
+        "model": payload["model"],
         "transcript_txt": host_path(txt_path),
         "transcript_json": host_path(json_path),
-        "duration_sec": payload["duration_sec"],
-        "elapsed_sec": payload["elapsed_sec"],
-        "engine": payload["engine"],
-        "model": payload["model"],
         "device": payload["device"],
         "compute_type": payload["compute_type"],
         "warnings": payload["warnings"],
@@ -195,6 +195,42 @@ def _summary(
             for speaker in payload["speakers"]
         ],
     }
+
+
+def _summary(
+    transcripts: list[tuple[dict[str, Any], Path, Path]],
+    failed: dict[str, str],
+    *,
+    side_by_side: bool,
+    moved: bool,
+    move_problem: str | None,
+) -> dict[str, Any]:
+    """
+    The result summary: with one engine its transcript's fields are at the top, with both they are in "transcripts".
+
+    `failed` gives, side by side, why each engine that wrote no transcript failed.
+    """
+    payload, txt_path, _json_path = transcripts[0]
+    sentences = [f"Trascrizione completata in {format_duration(payload['elapsed_sec'])}."]
+    sentences += [_who_sentence(each, side_by_side) for each, _txt_path, _json_path in transcripts]
+    sentences += failed.values()
+    if move_problem:
+        sentences.append(_stayed(move_problem))
+    summary = {
+        "command": COMMAND,
+        "status": OK,
+        "message": " ".join(sentences),
+        "folder": host_path(txt_path.parent),
+        "recording": payload["recording"],
+        "recording_moved": moved,
+        "duration_sec": payload["duration_sec"],
+        "elapsed_sec": payload["elapsed_sec"],
+    }
+    if not side_by_side:
+        return {**summary, **_transcript_summary(*transcripts[0])}
+    by_engine = {each["engine"]: _transcript_summary(each, txt, json_) for each, txt, json_ in transcripts}
+    by_engine |= {engine: {"engine": engine, "status": FAILED, "message": why} for engine, why in failed.items()}
+    return {**summary, "transcripts": [by_engine[engine] for engine in ENGINES]}
 
 
 def _assemblyai_key() -> str:
@@ -210,18 +246,19 @@ def _assemblyai_key() -> str:
 
 def _transcribe(source: Path, *, speakers: int | None, out_dir: str | None, engine: str | None) -> dict[str, Any]:
     started = time.perf_counter()
-    engine = engine or get_engine()
+    side_by_side = engine == BOTH
+    engines = list(ENGINES) if side_by_side else [engine or get_engine()]
     # Without its key AssemblyAI cannot be used, and nothing else is: the run stops before it starts.
-    key = _assemblyai_key() if engine == "assemblyai" else None
+    key = _assemblyai_key() if "assemblyai" in engines else None
     settings = get_whisper_settings()
 
     _say(_RULE)
     _say("Trascrizione")
     _say(f"File: {source.name}")
-    _say(f"Motore di trascrizione: {ENGINES[engine]}")
+    _say(f"Motore di trascrizione: {' e '.join(ENGINES[engine_name] for engine_name in engines)}")
     # The device matters to the person only when WhisperX writes the words on it.
-    cpu_fallback = settings.fallback_reason if engine == "whisperx" else None
-    if engine == "whisperx":
+    cpu_fallback = settings.fallback_reason if "whisperx" in engines else None
+    if "whisperx" in engines:
         for line in _device_lines(settings):
             _say(line)
     _say(f"Persone che parlano: {speakers if speakers else 'rilevamento automatico'}")
@@ -245,54 +282,89 @@ def _transcribe(source: Path, *, speakers: int | None, out_dir: str | None, engi
         del audio
         _say(f"Durata: {format_offset(duration_sec)}")
 
-        step = partial(_step, itertools.count(1))
-        if engine == "assemblyai":
-            result = assemblyai.transcribe_with_assemblyai(work_copy, num_speakers=speakers, key=key, step=step)
-        else:
-            result = diarization.transcribe_with_whisperx(work_copy, num_speakers=speakers, step=step)
-        mapping, diagnostics = step("Riconoscimento delle voci", diarization.recognize_speakers, work_copy, result.stretches)
-        turns = build_transcript_turns(result.words, work_copy, mapping)
+        # The engine's three steps, then recognition, for each engine.
+        step = partial(_step, itertools.count(1), 4 * len(engines))
+        written = []
+        # Why each engine that failed did, as a sentence for the person.
+        failed: dict[str, str] = {}
+        for engine_name in engines:
+            try:
+                if engine_name == "assemblyai":
+                    result = assemblyai.transcribe_with_assemblyai(work_copy, num_speakers=speakers, key=key, step=step)
+                else:
+                    result = diarization.transcribe_with_whisperx(work_copy, num_speakers=speakers, step=step)
+                mapping, diagnostics = step(
+                    "Riconoscimento delle voci", diarization.recognize_speakers, work_copy, result.stretches
+                )
+            except Exception as exc:
+                # Side by side, one engine's failure must not cost the other engine's transcript.
+                if not side_by_side:
+                    raise
+                logger.exception("Transcribing with %s failed", engine_name)
+                failed[engine_name] = (
+                    f"La trascrizione con {ENGINES[engine_name]} non è riuscita ({type(exc).__name__}: {exc})."
+                )
+                continue
+            written.append((engine_name, result, build_transcript_turns(result.words, work_copy, mapping), diagnostics))
+        if not written:
+            raise CommandError(FAILED, " ".join(failed.values()))
 
     elapsed_sec = time.perf_counter() - started
-    labels = display_labels(turns, get_speaker_settings().anonymous_prefix)
     folder, name, destination = transcript_place(source, out_dir)
-    txt_path = folder / f"{name}{TRANSCRIPT_SUFFIX}.txt"
-    json_path = folder / f"{name}{TRANSCRIPT_SUFFIX}.json"
-    payload = build_payload(
-        source_name=source.name,
-        recording=host_path(source),
-        duration_sec=duration_sec,
-        device=settings.device,
-        compute_type=settings.compute_type,
-        fallback_reason=cpu_fallback,
-        engine=engine,
-        model=result.model,
-        engine_warnings=result.warnings,
-        elapsed_sec=elapsed_sec,
-        turns=turns,
-        labels=labels,
-        speakers=speaker_summaries(turns, labels, diagnostics),
-    )
-    _write_outputs(txt_path, json_path, payload)
+    transcripts = []
+    for engine_name, result, turns, diagnostics in written:
+        labels = display_labels(turns, get_speaker_settings().anonymous_prefix)
+        # Side by side, AssemblyAI's transcript keeps the usual name, so naming and fix-transcript take it as any other.
+        stem = f"{name}-{engine_name}" if engine == BOTH and engine_name != "assemblyai" else name
+        txt_path = folder / f"{stem}{TRANSCRIPT_SUFFIX}.txt"
+        json_path = folder / f"{stem}{TRANSCRIPT_SUFFIX}.json"
+        payload = build_payload(
+            source_name=source.name,
+            recording=host_path(source),
+            duration_sec=duration_sec,
+            device=settings.device,
+            compute_type=settings.compute_type,
+            fallback_reason=cpu_fallback if engine_name == "whisperx" else None,
+            engine=engine_name,
+            model=result.model,
+            engine_warnings=result.warnings,
+            elapsed_sec=elapsed_sec,
+            turns=turns,
+            labels=labels,
+            speakers=speaker_summaries(turns, labels, diagnostics),
+        )
+        _write_outputs(txt_path, json_path, payload)
+        transcripts.append((payload, txt_path, json_path))
     # The files exist before the recording moves, and name it where it really is afterwards.
     move_problem = _move_recording(source, destination) if destination else None
     moved = destination is not None and move_problem is None
     if moved:
-        payload["file"], payload["recording"] = destination.name, host_path(destination)
-        _write_outputs(txt_path, json_path, payload)
-
+        for payload, txt_path, json_path in transcripts:
+            payload["file"], payload["recording"] = destination.name, host_path(destination)
+            _write_outputs(txt_path, json_path, payload)
     _say("")
     _say(_RULE)
     _say(f"Fatto in {format_duration(elapsed_sec)}.")
-    if not turns:
-        _say("Nella registrazione non ho trovato parlato.")
-    who = _who_spoke(payload)
-    _say("Chi ha parlato:" if who else "Chi ha parlato: nessuno.")
-    for label, minutes in who:
-        _say(f"  - {label}: {minutes}")
-    if any(speaker["recognized"] for speaker in payload["speakers"]):
+    for payload, _txt_path, _json_path in transcripts:
+        of = _of(payload, side_by_side)
+        if not payload["turns"]:
+            _say(f"Nella registrazione non ho trovato parlato{of}.")
+        who = _who_spoke(payload)
+        _say(f"Chi ha parlato{of}:" if who else f"Chi ha parlato{of}: nessuno.")
+        for label, minutes in who:
+            _say(f"  - {label}: {minutes}")
+    for why in failed.values():
+        _say(why)
+    if any(speaker["recognized"] for payload, _txt_path, _json_path in transcripts for speaker in payload["speakers"]):
         _say("Se un nome è sbagliato, trascina il file .json su Trascrivi.bat e correggilo.")
-    _say(f"Nella cartella {host_path(folder)} trovi '{txt_path.name}' e '{json_path.name}'.")
+    if side_by_side:
+        _say(f"Nella cartella {host_path(folder)} trovi le trascrizioni:")
+        for index, (payload, txt_path, json_path) in enumerate(transcripts, start=1):
+            end = "." if index == len(transcripts) else ";"
+            _say(f"  - di {ENGINES[payload['engine']]}, '{txt_path.name}' e '{json_path.name}'{end}")
+    else:
+        payload, txt_path, json_path = transcripts[0]
+        _say(f"Nella cartella {host_path(folder)} trovi '{txt_path.name}' e '{json_path.name}'.")
     if moved:
         _say(f"Ho spostato lì anche la registrazione, come '{destination.name}'.")
     elif move_problem:
@@ -305,7 +377,7 @@ def _transcribe(source: Path, *, speakers: int | None, out_dir: str | None, engi
         for line in _cpu_alert(settings):
             _say(line)
     _say(_RULE)
-    return _summary(payload, txt_path, json_path, moved=moved, move_problem=move_problem)
+    return _summary(transcripts, failed, side_by_side=side_by_side, moved=moved, move_problem=move_problem)
 
 
 def _transcribe_or_explain(
