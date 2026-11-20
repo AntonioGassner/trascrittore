@@ -92,7 +92,9 @@ def transcript_place(recording_path: str | os.PathLike[str], out_dir: str | None
         return Path(out_dir) / name, name, None
     here = source.parent
     # In the container the folder is mounted under another name: its name on the PC is the one to compare.
-    if PureWindowsPath(host_path(here)).name == name or (here / f"{name}{TRANSCRIPT_SUFFIX}.json").is_file():
+    # With both engines, a folder may hold only WhisperX's transcript, when AssemblyAI failed.
+    transcripts = (here / f"{stem}{TRANSCRIPT_SUFFIX}.json" for stem in (name, f"{name}-whisperx"))
+    if PureWindowsPath(host_path(here)).name == name or any(transcript.is_file() for transcript in transcripts):
         return here, name, None
     base, count = name, 1
     while _holds_another_recording(here / name, name, host_path(source)):

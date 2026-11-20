@@ -1162,3 +1162,27 @@ def test_without_a_key_both_engines_stop_before_either_starts(tmp_path, monkeypa
     assert summary["status"] == "assemblyai_key_missing"
     assert both_engines.requests == [] and fake_pipeline == []
     assert sorted(path.name for path in tmp_path.iterdir()) == ["call.mp4"]
+
+
+def test_transcribing_again_in_a_renamed_folder_with_only_whisperxs_transcript_writes_there(
+    tmp_path, monkeypatch, both_engines
+):
+    audio = tmp_path / "call.mp4"
+    audio.write_bytes(b"x")
+    with monkeypatch.context() as failing:
+        failing.setitem(globals(), "ANSWER", {"id": "t-1", "status": "error", "error": "Audio too short"})
+        runner.run(str(audio), engine="both")
+    renamed = tmp_path / "2026-10-29-demo-prodotto-acme"
+    (tmp_path / "call").rename(renamed)
+
+    summary = runner.run(str(renamed / "call.mp4"), engine="both")
+
+    assert (summary["status"], summary["folder"], summary["recording_moved"]) == ("ok", str(renamed), False)
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["2026-10-29-demo-prodotto-acme"]
+    assert sorted(path.name for path in renamed.iterdir()) == [
+        "call-trascrizione.json",
+        "call-trascrizione.txt",
+        "call-whisperx-trascrizione.json",
+        "call-whisperx-trascrizione.txt",
+        "call.mp4",
+    ]
