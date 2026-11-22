@@ -8,6 +8,7 @@ only AssemblyAI's own text.
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import subprocess
@@ -18,6 +19,21 @@ from pathlib import Path
 from typing import Any, Callable
 
 from src.asr.engine import UNATTRIBUTED, EngineResult, SpeakerStretch, SpokenWord
+from src.settings import PROJECT_ROOT
+from src.transcriber.summary import (
+    ASSEMBLYAI_KEY_MISSING,
+    ASSEMBLYAI_KEY_REFUSED,
+    ASSEMBLYAI_LIMIT_REACHED,
+    ASSEMBLYAI_TRANSCRIPTION_FAILED,
+    ASSEMBLYAI_UNREACHABLE,
+    ASSEMBLYAI_UPLOAD_FAILED,
+    CommandError,
+    host_path,
+)
+from src.utils.logging_setup import get_logger
+
+
+logger = get_logger("asr.assemblyai")
 
 
 # Sound and transcripts sent here are processed in the European Union; every call must use the same region.
@@ -30,23 +46,46 @@ COMPLETED, FAILED = "completed", "error"
 _POLL_SEC = 5.0
 _TIMEOUT_SEC = 120.0
 _UPLOAD_TIMEOUT_SEC = 3600.0
+_UPLOAD_PATH = "/v2/upload"
+# How a connection that was open fails: during the upload, the sound stopped on its way.
+_BROKEN_OFF = (ConnectionResetError, ConnectionAbortedError, BrokenPipeError, TimeoutError, http.client.HTTPException)
 # The transcriber works on a 16 kHz mono copy of the recording, and AssemblyAI converts what it gets to 16 kHz.
 _SOUND_RATE = 16000
 # AssemblyAI calls its speakers "A", "B"...: with this in front they read like WhisperX's.
 _SPEAKER_PREFIX = "SPEAKER_"
 
 
-class AssemblyAIError(RuntimeError):
-    """AssemblyAI refused a call or could not be reached."""
+def _key_place() -> str:
+    return f"nel file {host_path(PROJECT_ROOT / '.env')}, nella riga {KEY_NAME}="
 
 
-class TranscriptionFailed(AssemblyAIError):
-    """AssemblyAI took the sound and could not transcribe it."""
+def read_key() -> str:
+    """
+    Return the AssemblyAI key from the environment, where the command line loads `.env`.
+
+    Without it AssemblyAI cannot be used, and nothing else is: the run stops before it starts.
+    """
+    key = os.getenv(KEY_NAME, "").strip()
+    if not key:
+        raise CommandError(ASSEMBLYAI_KEY_MISSING, f"Manca la chiave di AssemblyAI. Scrivila {_key_place()}, e riprova.")
+    return key
 
 
-def read_key() -> str | None:
-    """Return the AssemblyAI key from the environment, where the command line loads `.env`, or None."""
-    return os.getenv(KEY_NAME, "").strip() or None
+def _failed(said: str) -> CommandError:
+    return CommandError(
+        ASSEMBLYAI_TRANSCRIPTION_FAILED,
+        f"AssemblyAI non è riuscita a trascrivere la registrazione (AssemblyAI dice: «{said}»). Riprova più tardi.",
+    )
+
+
+def _said(refusal: urllib.error.HTTPError) -> str:
+    """What AssemblyAI said when it refused a call: the "error" of its answer, or the answer itself."""
+    answer = refusal.read().decode("utf-8", errors="replace")
+    try:
+        said = json.loads(answer)["error"]
+    except (ValueError, KeyError, TypeError):
+        said = answer
+    return str(said).strip()[:500]
 
 
 def _call(method: str, path: str, key: str, *, data: Any = None, headers: dict[str, str] | None = None,
@@ -58,10 +97,34 @@ def _call(method: str, path: str, key: str, *, data: Any = None, headers: dict[s
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return response.read()
     except urllib.error.HTTPError as exc:
-        said = exc.read().decode("utf-8", errors="replace")[:500]
-        raise AssemblyAIError(f"AssemblyAI answered {exc.code} to {method} {path}: {said}") from None
-    except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
-        raise AssemblyAIError(f"AssemblyAI could not be reached for {method} {path}: {exc}") from None
+        said = _said(exc)
+        logger.debug("AssemblyAI answered %s to %s %s: %s", exc.code, method, path, said)
+        if exc.code == 401:
+            raise CommandError(
+                ASSEMBLYAI_KEY_REFUSED,
+                f"AssemblyAI ha rifiutato la chiave. Controlla che sia giusta {_key_place()}, e riprova.",
+            ) from None
+        # AssemblyAI answers 400 to an account whose balance is negative.
+        if exc.code == 429 or "balance" in said.lower():
+            raise CommandError(
+                ASSEMBLYAI_LIMIT_REACHED,
+                "AssemblyAI non accetta altre trascrizioni: l'account ha finito il credito o ha raggiunto un limite "
+                f"(AssemblyAI dice: «{said}»). Ricarica l'account di AssemblyAI, o aspetta qualche minuto se è un "
+                "limite, e riprova.",
+            ) from None
+        raise _failed(said) from None
+    except (OSError, http.client.HTTPException) as exc:
+        logger.debug("AssemblyAI could not be reached for %s %s: %r", method, path, exc)
+        reason = exc.reason if isinstance(exc, urllib.error.URLError) else exc
+        if path == _UPLOAD_PATH and isinstance(reason, _BROKEN_OFF):
+            raise CommandError(
+                ASSEMBLYAI_UPLOAD_FAILED,
+                "L'invio del suono ad AssemblyAI si è interrotto a metà: controlla la connessione a internet e riprova.",
+            ) from None
+        raise CommandError(
+            ASSEMBLYAI_UNREACHABLE,
+            "Non riesco a raggiungere AssemblyAI: controlla che il PC sia connesso a internet e riprova.",
+        ) from None
 
 
 def _sound(recording_path: str) -> Path:
@@ -86,7 +149,7 @@ def _upload(sound: Path, key: str) -> str:
     with sound.open("rb") as body:
         answer = _call(
             "POST",
-            "/v2/upload",
+            _UPLOAD_PATH,
             key,
             data=body,
             headers={"Content-Type": "application/octet-stream", "Content-Length": str(sound.stat().st_size)},
@@ -118,7 +181,15 @@ def _submit(upload_url: str, key: str, num_speakers: int | None) -> str:
 
 
 def _send(sound: Path, key: str, num_speakers: int | None) -> str:
-    return _submit(_upload(sound, key), key, num_speakers)
+    upload_url = _upload(sound, key)
+    try:
+        return _submit(upload_url, key, num_speakers)
+    except CommandError as exc:
+        raise CommandError(
+            exc.status,
+            f"{exc.message} Il suono inviato resta su AssemblyAI fino a 48 ore: AssemblyAI lo cancella solo insieme "
+            "alla sua trascrizione, che non è stata fatta.",
+        ) from None
 
 
 def _wait(transcript_id: str, key: str) -> dict[str, Any]:
@@ -130,7 +201,7 @@ def _wait(transcript_id: str, key: str) -> dict[str, Any]:
         if answer["status"] == COMPLETED:
             return answer
         if answer["status"] == FAILED:
-            raise TranscriptionFailed(f"AssemblyAI failed the transcription: {answer.get('error')}")
+            raise _failed(answer.get("error"))
         time.sleep(_POLL_SEC)
 
 
@@ -175,6 +246,11 @@ def transcribe_with_assemblyai(
     transcript_id = step("Invio del suono della registrazione ad AssemblyAI", _send, sound, key, num_speakers)
     try:
         answer = step("Trascrizione del parlato con AssemblyAI", _wait, transcript_id, key)
-    finally:
+    except CommandError as exc:
         _delete(transcript_id, key)
+        raise CommandError(exc.status, f"{exc.message} Ho cancellato su AssemblyAI il suono inviato.") from None
+    except BaseException:
+        _delete(transcript_id, key)
+        raise
+    _delete(transcript_id, key)
     return EngineResult(model=MODEL, words=_words(answer), stretches=_stretches(answer), warnings=[])

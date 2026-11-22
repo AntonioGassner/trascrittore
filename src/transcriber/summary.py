@@ -28,6 +28,12 @@ UNREADABLE_RECORDING = "unreadable_recording"
 GPU_OUT_OF_MEMORY = "gpu_out_of_memory"
 # AssemblyAI writes the words, and the person has not given its key: nothing was sent.
 ASSEMBLYAI_KEY_MISSING = "assemblyai_key_missing"
+# AssemblyAI could not write the words of a recording, each for its own reason.
+ASSEMBLYAI_KEY_REFUSED = "assemblyai_key_refused"
+ASSEMBLYAI_UNREACHABLE = "assemblyai_unreachable"
+ASSEMBLYAI_LIMIT_REACHED = "assemblyai_limit_reached"
+ASSEMBLYAI_TRANSCRIPTION_FAILED = "assemblyai_transcription_failed"
+ASSEMBLYAI_UPLOAD_FAILED = "assemblyai_upload_failed"
 INTERRUPTED = "interrupted"
 FAILED = "error"
 # Naming stopped before saving anything: the person must say whether they meant someone already in the library.

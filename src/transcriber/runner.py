@@ -24,9 +24,7 @@ from src.asr import assemblyai
 from src.asr.engine import BOTH, ENGINES
 from src.asr.utils.config import WhisperSettings, get_engine, get_speaker_settings, get_whisper_settings
 from src.asr.utils.output_format import build_transcript_turns, format_offset
-from src.settings import PROJECT_ROOT
 from src.transcriber.summary import (
-    ASSEMBLYAI_KEY_MISSING,
     FAILED,
     FILE_NOT_FOUND,
     GPU_OUT_OF_MEMORY,
@@ -57,6 +55,11 @@ SAMPLE_RATE = 16000
 COMMAND = "transcribe"
 _RULE = "=" * 70
 _ALERT = "!" * 70
+# Ends the message of every failure of AssemblyAI that stops the run.
+_ON_THE_PC = (
+    "Per trascriverla sul PC, con WhisperX, aggiungi --engine whisperx al comando, oppure scrivi "
+    "engine = whisperx sotto la riga [transcription] in trascrittore.ini, accanto a Trascrivi.bat."
+)
 
 
 class _Transcript(NamedTuple):
@@ -219,7 +222,7 @@ def _transcript_summary(transcript: _Transcript) -> dict[str, Any]:
 
 def _summary(
     transcripts: list[_Transcript],
-    failed: dict[str, str],
+    failed: dict[str, CommandError],
     *,
     side_by_side: bool,
     moved: bool,
@@ -233,7 +236,7 @@ def _summary(
     payload = transcripts[0].payload
     sentences = [f"Trascrizione completata in {format_duration(payload['elapsed_sec'])}."]
     sentences += [_who_sentence(transcript.payload, side_by_side) for transcript in transcripts]
-    sentences += failed.values()
+    sentences += [failure.message for failure in failed.values()]
     if move_problem:
         sentences.append(_stayed(move_problem))
     summary = {
@@ -249,27 +252,17 @@ def _summary(
     if not side_by_side:
         return {**summary, **_transcript_summary(transcripts[0])}
     by_engine = {transcript.payload["engine"]: _transcript_summary(transcript) for transcript in transcripts}
-    by_engine |= {engine: {"engine": engine, "status": FAILED, "message": why} for engine, why in failed.items()}
+    by_engine |= {
+        engine: {"engine": engine, "status": failure.status, "message": failure.message} for engine, failure in failed.items()
+    }
     return {**summary, "transcripts": [by_engine[engine] for engine in ENGINES]}
-
-
-def _assemblyai_key() -> str:
-    key = assemblyai.read_key()
-    if not key:
-        raise CommandError(
-            ASSEMBLYAI_KEY_MISSING,
-            f"Manca la chiave di AssemblyAI. Scrivila nel file {host_path(PROJECT_ROOT / '.env')}, "
-            f"nella riga {assemblyai.KEY_NAME}=, e riprova.",
-        )
-    return key
 
 
 def _transcribe(source: Path, *, speakers: int | None, out_dir: str | None, engine: str | None) -> dict[str, Any]:
     started = time.perf_counter()
     side_by_side = engine == BOTH
     engines = list(ENGINES) if side_by_side else [engine or get_engine()]
-    # Without its key AssemblyAI cannot be used, and nothing else is: the run stops before it starts.
-    key = _assemblyai_key() if "assemblyai" in engines else None
+    key = assemblyai.read_key() if "assemblyai" in engines else None
     settings = get_whisper_settings()
 
     _say(_RULE)
@@ -305,8 +298,8 @@ def _transcribe(source: Path, *, speakers: int | None, out_dir: str | None, engi
         # The engine's three steps, then recognition, for each engine.
         step = partial(_step, itertools.count(1), 4 * len(engines))
         written = []
-        # Why each engine that failed did, as a sentence for the person.
-        failed: dict[str, str] = {}
+        # Why each engine that failed did: its status, and a message for the person.
+        failed: dict[str, CommandError] = {}
         for engine_name in engines:
             try:
                 if engine_name == "assemblyai":
@@ -317,17 +310,19 @@ def _transcribe(source: Path, *, speakers: int | None, out_dir: str | None, engi
                     "Riconoscimento delle voci", diarization.recognize_speakers, work_copy, result.stretches
                 )
             except Exception as exc:
+                if engine_name == "assemblyai" and isinstance(exc, CommandError) and not side_by_side:
+                    raise CommandError(exc.status, f"{exc.message} {_ON_THE_PC}") from exc
                 # Side by side, one engine's failure must not cost the other engine's transcript.
                 if not side_by_side:
                     raise
                 logger.exception("Transcribing with %s failed", engine_name)
-                failed[engine_name] = (
-                    f"La trascrizione con {ENGINES[engine_name]} non è riuscita ({type(exc).__name__}: {exc})."
+                failed[engine_name] = exc if isinstance(exc, CommandError) else CommandError(
+                    FAILED, f"La trascrizione con {ENGINES[engine_name]} non è riuscita ({type(exc).__name__}: {exc})."
                 )
                 continue
             written.append((engine_name, result, build_transcript_turns(result.words, work_copy, mapping), diagnostics))
         if not written:
-            raise CommandError(FAILED, " ".join(failed.values()))
+            raise CommandError(FAILED, " ".join(failure.message for failure in failed.values()))
 
     elapsed_sec = time.perf_counter() - started
     folder, name, destination = transcript_place(source, out_dir)
@@ -373,8 +368,8 @@ def _transcribe(source: Path, *, speakers: int | None, out_dir: str | None, engi
         _say(f"Chi ha parlato{of}:" if who else f"Chi ha parlato{of}: nessuno.")
         for label, minutes in who:
             _say(f"  - {label}: {minutes}")
-    for why in failed.values():
-        _say(why)
+    for failure in failed.values():
+        _say(failure.message)
     if any(speaker["recognized"] for transcript in transcripts for speaker in transcript.payload["speakers"]):
         _say("Se un nome è sbagliato, trascina il file .json su Trascrivi.bat e correggilo.")
     if side_by_side:

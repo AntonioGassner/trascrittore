@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import http.client
 import io
 import json
 import logging
+import socket
 import subprocess
+import time
 import urllib.error
 from pathlib import Path
 from typing import Callable
@@ -18,6 +21,7 @@ import src.transcriber.runner as runner
 from src.asr.engine import EngineResult, SpeakerStretch, SpokenWord
 from src.asr.utils.config import SpeakerSettings, WhisperSettings
 from src.paths import slug
+from src.settings import PROJECT_ROOT
 from src.transcriber.transcript import (
     build_payload,
     display_labels,
@@ -743,8 +747,9 @@ class FakeAssemblyAI:
         self.requests: list[tuple[str, str, dict[str, str], object]] = []
         # Called as the upload arrives, before it is kept.
         self.on_upload: Callable[[], None] = lambda: None
-        # An HTTP status and body to answer every request with, instead of answering it.
-        self.refuse: tuple[int, dict[str, object]] | None = None
+        # How a call such as "POST /v2/upload" fails instead of being answered: an exception to raise, or an
+        # HTTP status and the body AssemblyAI answers with.
+        self.failures: dict[str, BaseException | tuple[int, dict[str, object]]] = {}
 
     def __call__(self, request, timeout: float) -> _Answer:
         if request.full_url.endswith("/v2/upload"):
@@ -752,10 +757,13 @@ class FakeAssemblyAI:
         data = request.data.read() if hasattr(request.data, "read") else request.data
         body = data if request.full_url.endswith("/v2/upload") or data is None else json.loads(data)
         self.requests.append((request.get_method(), request.full_url, dict(request.header_items()), body))
-        if self.refuse:
-            status, said = self.refuse
-            raise urllib.error.HTTPError(request.full_url, status, "", {}, io.BytesIO(json.dumps(said).encode()))
         path = request.full_url.split(".com", 1)[1]
+        failure = self.failures.get(f"{request.get_method()} {path}")
+        if isinstance(failure, BaseException):
+            raise failure
+        if failure:
+            status, said = failure
+            raise urllib.error.HTTPError(request.full_url, status, "", {}, io.BytesIO(json.dumps(said).encode()))
         if path == "/v2/upload":
             return _Answer({"upload_url": "https://api.eu.assemblyai.com/v2/upload/u-1"})
         if (request.get_method(), path) == ("POST", "/v2/transcript"):
@@ -815,8 +823,13 @@ def test_assemblyai_forgets_the_recording_even_when_it_cannot_transcribe_it(tmp_
 
     summary = runner.run(str(audio), engine="assemblyai")
 
-    assert summary["status"] == "error"
+    assert (summary["status"], summary["message"]) == (
+        "assemblyai_transcription_failed",
+        "AssemblyAI non è riuscita a trascrivere la registrazione (AssemblyAI dice: «Audio too short»). "
+        "Riprova più tardi. Ho cancellato su AssemblyAI il suono inviato. " + ON_THE_PC,
+    )
     assert assemblyai_service.calls()[-1] == ("DELETE", "https://api.eu.assemblyai.com/v2/transcript/t-1")
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["call.mp4"]
 
 
 def test_the_number_of_speakers_the_person_gives_reaches_assemblyai(tmp_path, assemblyai_service):
@@ -930,14 +943,14 @@ def test_the_key_goes_only_to_assemblyai_and_the_working_files_go_when_the_run_e
     work.mkdir()
     monkeypatch.setattr(runner.tempfile, "tempdir", str(work))
     if refused:
-        assemblyai_service.refuse = (401, {"error": "Authentication error, API token missing/invalid"})
+        assemblyai_service.failures["POST /v2/upload"] = (401, {"error": "Authentication error, API token missing/invalid"})
     audio = tmp_path / "call.mp4"
     audio.write_bytes(b"x")
 
     with caplog.at_level(logging.DEBUG):
         summary = runner.run(str(audio), engine="assemblyai")
 
-    assert summary["status"] == ("error" if refused else "ok")
+    assert summary["status"] == ("assemblyai_key_refused" if refused else "ok")
     assert all(headers["Authorization"] == KEY for _method, _url, headers, _body in assemblyai_service.requests)
     output = capsys.readouterr()
     written = "".join(path.read_text(encoding="utf-8") for path in tmp_path.rglob("*-trascrizione.*"))
@@ -959,6 +972,114 @@ def test_the_setting_chooses_the_engine_and_one_run_can_choose_another(
     assert (by_setting["engine"], chosen["engine"], chosen["status"]) == ("assemblyai", "whisperx", "ok")
     assert len(assemblyai_service.requests) == 4
     assert [call[0] for call in fake_pipeline] == ["recognize", "whisperx", "recognize"]
+
+
+# How every message of a failed AssemblyAI run ends: how to transcribe that recording on the PC instead.
+ON_THE_PC = (
+    "Per trascriverla sul PC, con WhisperX, aggiungi --engine whisperx al comando, oppure scrivi "
+    "engine = whisperx sotto la riga [transcription] in trascrittore.ini, accanto a Trascrivi.bat."
+)
+
+
+def test_a_refused_key_stops_the_run_and_says_where_the_key_is(tmp_path, capsys, assemblyai_service):
+    assemblyai_service.failures["POST /v2/upload"] = (401, {"error": "Authentication error, API token missing/invalid"})
+    audio = tmp_path / "call.mp4"
+    audio.write_bytes(b"x")
+
+    summary = runner.run(str(audio), engine="assemblyai")
+
+    assert summary == {
+        "command": "transcribe",
+        "status": "assemblyai_key_refused",
+        "message": (
+            "AssemblyAI ha rifiutato la chiave. Controlla che sia giusta nel file "
+            f"{PROJECT_ROOT / '.env'}, nella riga ASSEMBLYAI_API_KEY=, e riprova. {ON_THE_PC}"
+        ),
+    }
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["call.mp4"]
+    assert summary["message"] in capsys.readouterr().err
+
+
+def test_without_a_connection_the_run_stops_and_says_to_check_it(tmp_path, assemblyai_service):
+    assemblyai_service.failures["POST /v2/upload"] = urllib.error.URLError(socket.gaierror(11001, "getaddrinfo failed"))
+    audio = tmp_path / "call.mp4"
+    audio.write_bytes(b"x")
+
+    summary = runner.run(str(audio), engine="assemblyai")
+
+    assert (summary["status"], summary["message"]) == (
+        "assemblyai_unreachable",
+        f"Non riesco a raggiungere AssemblyAI: controlla che il PC sia connesso a internet e riprova. {ON_THE_PC}",
+    )
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        urllib.error.URLError(ConnectionResetError(10054, "connection reset by peer")),
+        http.client.RemoteDisconnected("Remote end closed connection without response"),
+    ],
+)
+def test_an_upload_that_breaks_off_stops_the_run_and_says_to_try_again(tmp_path, assemblyai_service, broken):
+    assemblyai_service.failures["POST /v2/upload"] = broken
+    audio = tmp_path / "call.mp4"
+    audio.write_bytes(b"x")
+
+    summary = runner.run(str(audio), engine="assemblyai")
+
+    assert (summary["status"], summary["message"]) == (
+        "assemblyai_upload_failed",
+        "L'invio del suono ad AssemblyAI si è interrotto a metà: controlla la connessione a internet e riprova. "
+        + ON_THE_PC,
+    )
+    assert assemblyai_service.calls() == [("POST", "https://api.eu.assemblyai.com/v2/upload")]
+
+
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        (400, "Your current account balance is negative. Please top up to continue using the API."),
+        (429, "Too many requests"),
+    ],
+)
+def test_an_account_without_credit_or_over_a_limit_stops_the_run_and_says_what_stayed(
+    tmp_path, assemblyai_service, refusal
+):
+    status, said = refusal
+    assemblyai_service.failures["POST /v2/transcript"] = (status, {"error": said})
+    audio = tmp_path / "call.mp4"
+    audio.write_bytes(b"x")
+
+    summary = runner.run(str(audio), engine="assemblyai")
+
+    assert (summary["status"], summary["message"]) == (
+        "assemblyai_limit_reached",
+        "AssemblyAI non accetta altre trascrizioni: l'account ha finito il credito o ha raggiunto un limite "
+        f"(AssemblyAI dice: «{said}»). Ricarica l'account di AssemblyAI, o aspetta qualche minuto se è un limite, "
+        "e riprova. Il suono inviato resta su AssemblyAI fino a 48 ore: AssemblyAI lo cancella solo insieme alla "
+        f"sua trascrizione, che non è stata fatta. {ON_THE_PC}",
+    )
+
+
+def test_an_answer_that_does_not_arrive_in_an_hour_stops_the_run_and_forgets_the_recording(
+    tmp_path, monkeypatch, assemblyai_service
+):
+    monkeypatch.setitem(globals(), "ANSWER", {"id": "t-1", "status": "processing"})
+    clock = [0.0]
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+    audio = tmp_path / "call.mp4"
+    audio.write_bytes(b"x")
+
+    summary = runner.run(str(audio), engine="assemblyai")
+
+    assert (summary["status"], summary["message"]) == (
+        "assemblyai_timeout",
+        "AssemblyAI non ha dato la trascrizione entro 60 minuti. Riprova più tardi. "
+        "Ho cancellato su AssemblyAI il suono inviato. " + ON_THE_PC,
+    )
+    assert 3600 <= clock[0] < 3610
+    assert assemblyai_service.calls()[-1] == ("DELETE", "https://api.eu.assemblyai.com/v2/transcript/t-1")
 
 
 @pytest.fixture
@@ -1092,9 +1213,12 @@ def test_when_assemblyai_fails_whisperxs_transcript_is_still_written_and_the_sum
         "call-whisperx-trascrizione.txt",
         "call.mp4",
     ]
-    failed = "La trascrizione con AssemblyAI non è riuscita (TranscriptionFailed: AssemblyAI failed the transcription: Audio too short)."
+    failed = (
+        "AssemblyAI non è riuscita a trascrivere la registrazione (AssemblyAI dice: «Audio too short»). "
+        "Riprova più tardi. Ho cancellato su AssemblyAI il suono inviato."
+    )
     assert (summary["status"], summary["recording_moved"]) == ("ok", True)
-    assert summary["transcripts"][0] == {"engine": "assemblyai", "status": "error", "message": failed}
+    assert summary["transcripts"][0] == {"engine": "assemblyai", "status": "assemblyai_transcription_failed", "message": failed}
     assert (summary["transcripts"][1]["engine"], summary["transcripts"][1]["status"]) == ("whisperx", "ok")
     assert summary["transcripts"][1]["transcript_json"] == str(folder / "call-whisperx-trascrizione.json")
     assert failed in summary["message"]
@@ -1120,8 +1244,9 @@ def test_when_both_engines_fail_nothing_is_written_and_the_summary_says_why_each
 
     assert summary["status"] == "error"
     assert summary["message"] == (
-        "La trascrizione con AssemblyAI non è riuscita (TranscriptionFailed: AssemblyAI failed the transcription: "
-        "Audio too short). La trascrizione con WhisperX non è riuscita (RuntimeError: alignment model missing)."
+        "AssemblyAI non è riuscita a trascrivere la registrazione (AssemblyAI dice: «Audio too short»). "
+        "Riprova più tardi. Ho cancellato su AssemblyAI il suono inviato. "
+        "La trascrizione con WhisperX non è riuscita (RuntimeError: alignment model missing)."
     )
     assert sorted(path.name for path in tmp_path.iterdir()) == ["call.mp4"]
 
